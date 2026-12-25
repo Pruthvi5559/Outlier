@@ -22,6 +22,9 @@ import "./room.css";
 import "./lobby.css";
 import {useAdmission} from "../hooks/useAdmission";
 import {AccessDialog,RequestAlert} from "../components/meeting/Admission";
+import {useParticipation} from "../hooks/useParticipation";
+import QuestionsPanel from "../components/meeting/QuestionsPanel";
+import ParticipationNotices from "../components/meeting/ParticipationNotices";
 function Timer({ start }) {
   const now = useClock(1000);
   return (
@@ -133,7 +136,9 @@ function Call({ meeting, initial, prefs, change, user, finish }) {
     [resetId, setResetId] = useState(0),
     [compact, setCompact] = useState(false),
     [pinned, pin] = useState(null),
-    [people, setPeople] = useState(false);
+    [people, setPeople] = useState(false),
+    [asking, setAsking] = useState(false),
+    [draft, setDraft] = useState(null);
   const timer = useRef(null),
     root = useRef(null);
   useEffect(() => () => clearTimeout(timer.current), []);
@@ -142,13 +147,31 @@ function Call({ meeting, initial, prefs, change, user, finish }) {
   const gate=useAdmission(meeting,host,r.admitted,prefs);
  const invite=host||gate.policy?.invite!==false;
  const chat = useChat(id, user, prefs.chat);
+  const participation = useParticipation(id, { host, user, rtc: r });
+  const guests = [...new Map(r.remoteUsers.filter((p) => !p.isHost).map((p) => [p.userId, p])).values()];
   function togglePeople() {
     if (chat.isChatOpen) chat.toggleChat();
+    setAsking(false);
     setPeople(!people);
   }
   function toggleChat() {
     setPeople(false);
+    setAsking(false);
     chat.toggleChat();
+  }
+  function toggleQuestions(next = !asking) {
+    if (chat.isChatOpen) chat.toggleChat();
+    setPeople(false);
+    setAsking(next);
+  }
+  function ask(question) {
+    setDraft({ key: crypto.randomUUID(), ...question });
+    toggleQuestions(true);
+  }
+  async function sendMessage(text, draftId) {
+    const saved = await chat.sendMessage(text, draftId);
+    if (saved) participation.sent(text);
+    return saved;
   }
   const link = location.origin + "/meeting/" + id;
   const options = { ...defaults, ...prefs };
@@ -182,7 +205,7 @@ function Call({ meeting, initial, prefs, change, user, finish }) {
  reconnecting.current=false;toast.success("Connection restored",{id:"connection"})
  }
  },[r.status]);
-  const panelOpen = people || chat.isChatOpen;
+  const panelOpen = people || asking || chat.isChatOpen;
   useEffect(() => {
     if (!panelOpen) return;
     const previous = document.activeElement;
@@ -200,7 +223,7 @@ function Call({ meeting, initial, prefs, change, user, finish }) {
       compact.removeEventListener("change", update);
       previous?.focus();
     };
-  }, [panelOpen, people]);
+  }, [panelOpen, people, asking]);
   return (
     <main
       className={"room call" + (compact && !panelOpen && !menu ? " compactRoom" : "")}
@@ -208,6 +231,7 @@ function Call({ meeting, initial, prefs, change, user, finish }) {
       onKeyDown={(e) => {
         if (e.key === "Escape" && !e.target.closest("dialog") && !menu && !e.defaultPrevented) {
           setPeople(false);
+          setAsking(false);
           if (chat.isChatOpen) chat.toggleChat();
         }
       }}
@@ -275,23 +299,32 @@ function Call({ meeting, initial, prefs, change, user, finish }) {
       {r.blocked && <button onClick={r.resume}>Enable audio playback</button>}
       <div className="stage">
         {prefs.reactions!==false&&<ReactionLayer/>}
- <VideoGrid rtc={r} {...{ user, host, options, pinned, pin, resetId, change }} mirror={prefs.mirror !== false} />
+ <VideoGrid rtc={r} user={{ ...user, delegate: participation.flags.delegate }} {...{ host, options, pinned, pin, resetId, change }} mirror={prefs.mirror !== false} />
         <ChatPanel
           {...chat}
           isOpen={chat.isChatOpen}
           onClose={toggleChat}
-          onSendMessage={chat.sendMessage}
+          onSendMessage={sendMessage}
           onToggleMessageReaction={chat.toggleMessageReaction}
           currentUser={user}
           peers={r.remoteUsers}
         />
-        {people && <ParticipantList gate={gate} access={()=>setMenu("Meeting access")} rtc={r} user={user} host={host} onClose={togglePeople} />}
+        {people && <ParticipantList gate={gate} access={()=>setMenu("Meeting access")} rtc={r} user={user} host={host} onClose={togglePeople} ask={(targetId) => ask({ targetId })} />}
+        {asking && (
+          <QuestionsPanel participation={participation} hostName={meeting.host.name} people={guests}
+            {...{ host, draft, setDraft }} onClose={() => toggleQuestions(false)} />
+        )}
+        {!menu && (
+          <ParticipationNotices participation={participation} hostName={meeting.host.name} rtc={r} people={guests}
+            host={host} edit={ask} openChat={() => !chat.isChatOpen && toggleChat()} />
+        )}
       </div>
       {host&&!panelOpen&&!menu&&<RequestAlert gate={gate} review={togglePeople}/>}
  {host&&menu==="Meeting access"&&<AccessDialog gate={gate} close={()=>setMenu("")} {...{prefs,change}}/>}
  <ControlBar waiting={gate.requests.length}
         rtc={r}
         chat={{ ...chat, toggleChat }}
+        questions={{ open: asking, toggle: () => toggleQuestions(), waiting: participation.latest?.state === "open" }}
         {...{ people, togglePeople, menu, setMenu, prefs, change, leave, layoutSelect }}
       />
       {menu === "Meeting layout" && (

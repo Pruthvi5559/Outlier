@@ -9,6 +9,8 @@ import { upsertUser } from "./services/userSync.js";
 import { AccessToken } from "livekit-server-sdk";
 
 import {limits, meetingIdPattern} from "./services/meetingPolicy.js";
+import * as participation from "./services/participation.js";
+import {beginCheck, finishCheck} from "./services/deviceCheck.js";
 const meetingReactions = new Set(["👍","❤️","😂","👏","🎉","😮","🔥","🙌"]);
 
 const getClerkUser = async (userId) => {
@@ -31,6 +33,17 @@ export function setupSocketIO(io, { allowedOrigins = [] } = {}) {
     const rooms = new Map();
     const cluster = roomCluster(io,rooms);
     const {broadcast} = cluster;
+    async function publish(room, meetingId, hostId, id) {
+        const [request] = await participation.records(meetingId,{id});
+        if (request) await broadcast(room,"participation",{to:[hostId,request.targetId],request});
+    }
+    async function settle() {
+        if (!rooms.size) return;
+        for (const row of await participation.settle([...rooms.keys()])) {
+            await publish(row.room,row.meeting_id,row.host_id,row.id);
+        }
+    }
+    cluster.every(1000,settle);
     // Order async mutations per room. Never retain an idle room's queue.
     const pending = new Map();
     function enqueue(id, task) {
@@ -316,6 +329,56 @@ async function hands(room,rows){
             return true;
         });
 
+        const notify = async id => {
+            await publish(currentRoomId,meetingDbId,currentUser.hostId,id);
+            return true;
+        };
+        ordered("participation-state", async () => ({
+            requests:await participation.records(meetingDbId,currentUser.isHost ? {}:{user:currentUser.userId}),
+            decisions:await participation.decisions(meetingDbId),
+        }));
+        ordered("participation-ask", async payload => {
+            if (!currentUser.isHost) return false;
+            const id = await participation.ask(currentRoomId,meetingDbId,currentUser.userId,payload);
+            return id && notify(id);
+        });
+        ordered("participation-receipt", async payload =>
+            await participation.receipt(payload.id,currentUser.userId,payload) && notify(payload.id));
+        ordered("participation-respond", async payload =>
+            await participation.respond(payload.id,currentUser.userId,payload,currentUser.delegate) && notify(payload.id));
+        ordered("participation-note", async ({id,text}) =>
+            await participation.addNote(id,meetingDbId,currentUser.userId,text) && notify(id));
+        ordered("participation-review", async payload =>
+            currentUser.isHost && await participation.review(payload.id,meetingDbId,payload) && notify(payload.id));
+        ordered("participation-decision", async payload => {
+            if (!currentUser.isHost || !await participation.decideTopic(meetingDbId,payload)) return false;
+            await broadcast(currentRoomId,"participation-decisions",await participation.decisions(meetingDbId));
+            return true;
+        });
+        // Listening needs everyone's agreement, and a declared assistant keeps its own label.
+        ordered("participation-flags", async ({listening,listen,delegate}) => {
+            const patch = {};
+            if (typeof listening === "boolean" && currentUser.isHost) patch.listening = listening;
+            if (typeof listen === "boolean" && !currentUser.isHost) patch.listen = listen;
+            if (typeof delegate === "boolean" && !currentUser.isHost) patch.delegate = delegate;
+            if (!Object.keys(patch).length) return false;
+            const peer = await patchSeat(currentRoomId,socket.id,patch);
+            if (!peer) return false;
+            Object.assign(currentUser,peer);
+            await broadcast(currentRoomId,"participation-flags",{socketId:socket.id,...patch},socket.id);
+            return true;
+        });
+        ordered("participation-device", async ({id,action,credential,enroll,origin}) => {
+            // Same-origin handshakes carry no Origin header. The browser signs its real
+            // origin into the credential, so this only has to be one we already allow.
+            const site = typeof origin === "string" && (!allowedOrigins.length || allowedOrigins.includes(origin)) &&
+                URL.canParse(origin) ? origin : null;
+            if (action === "begin") return beginCheck(id,currentUser,site,enroll);
+            const done = action === "finish" ? await finishCheck(id,currentUser.userId,site,credential)
+                : action === "decline" && await participation.declineDevice(id,currentUser.userId);
+            return done && notify(id);
+        });
+
         ordered("send-reaction", async ({ roomId, emoji } = {}) => {
             if (!isJoined() || roomId !== currentRoomId || !meetingReactions.has(emoji)) return;
             const now = Date.now();
@@ -363,6 +426,8 @@ async function hands(room,rows){
                     senderSocketId: socket.id,
                     reactions: [],
                 });
+                const answered = await participation.respondInChat(meetingDbId,currentUser.userId,text,currentUser.delegate);
+                if (answered) await notify(answered);
                 return true;
             } catch (error) {
                 console.error("Error saving chat message", error.code);
@@ -477,6 +542,7 @@ async function hands(room,rows){
     });
     return {
         recover:cluster.recover,
+        settle,
         async drain() {
             await cluster.stop();
             while (pending.size) await Promise.all(pending.values());

@@ -108,4 +108,39 @@ export async function initDB(){
     )`;
     await sql`CREATE INDEX IF NOT EXISTS requests_room ON meeting_requests(room,state,id)`;
     await sql`CREATE INDEX IF NOT EXISTS requests_expiry ON meeting_requests(expires_at)`;
+
+    // Participation record. Events and typed replies only: never audio, video or transcripts.
+    await sql`CREATE TABLE IF NOT EXISTS participation_requests (
+        id BIGSERIAL PRIMARY KEY,
+        meeting_id INT NOT NULL REFERENCES meetings(id) ON DELETE CASCADE,
+        target_user_id VARCHAR(255) NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        created_by VARCHAR(255) NOT NULL,
+        kind VARCHAR(20) NOT NULL, question TEXT NOT NULL DEFAULT '', spoken BOOLEAN NOT NULL DEFAULT false,
+        state VARCHAR(24) NOT NULL DEFAULT 'open', evidence JSONB NOT NULL DEFAULT '{}',
+        response JSONB, note TEXT, step INT NOT NULL DEFAULT 0, challenge TEXT, version INT NOT NULL DEFAULT 1,
+        deadline TIMESTAMPTZ NOT NULL, closed_at TIMESTAMPTZ, created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    )`;
+    await sql`CREATE INDEX IF NOT EXISTS participation_meeting ON participation_requests(meeting_id,target_user_id,id)`;
+    await sql`CREATE INDEX IF NOT EXISTS participation_age ON participation_requests(created_at)`;
+    // One open question per person makes a spoken or chat reply unambiguous.
+    await sql`CREATE UNIQUE INDEX IF NOT EXISTS participation_open
+        ON participation_requests(meeting_id,target_user_id) WHERE state='open'`;
+    await sql`CREATE TABLE IF NOT EXISTS participation_events (
+        id BIGSERIAL PRIMARY KEY,
+        request_id BIGINT NOT NULL REFERENCES participation_requests(id) ON DELETE CASCADE,
+        type VARCHAR(24) NOT NULL, detail JSONB NOT NULL DEFAULT '{}',
+        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    )`;
+    await sql`CREATE INDEX IF NOT EXISTS participation_events_request ON participation_events(request_id,id)`;
+    await sql`CREATE TABLE IF NOT EXISTS participation_passkeys (
+        id TEXT PRIMARY KEY, user_id VARCHAR(255) NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        public_key TEXT NOT NULL, counter BIGINT NOT NULL DEFAULT 0, transports JSONB NOT NULL DEFAULT '[]',
+        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    )`;
+    await sql`CREATE INDEX IF NOT EXISTS participation_passkeys_user ON participation_passkeys(user_id)`;
+    await sql`CREATE TABLE IF NOT EXISTS meeting_decisions (
+        id BIGSERIAL PRIMARY KEY, meeting_id INT NOT NULL REFERENCES meetings(id) ON DELETE CASCADE,
+        topic VARCHAR(60) NOT NULL, choice VARCHAR(160) NOT NULL, created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    )`;
+    await sql`CREATE INDEX IF NOT EXISTS decisions_meeting ON meeting_decisions(meeting_id,id)`;
 }

@@ -45,6 +45,19 @@ The project is intended for people who want a straightforward way to start or jo
 - Send real-time chat messages; meeting messages are stored in the database.
 - Review meeting sessions, participants, and chat history.
 
+### Questions and decisions
+
+- The host can ask one person for an answer, an update or a task. Each request records whether it reached the device, whether it was on screen and how the person replied.
+- A missed reply counts only when delivery was confirmed. Anything else is shown as "Delivery uncertain". Listening quietly is never recorded.
+- People can type, speak, ask for a repeat, ask for more time, report a tech problem or say they are stepping away. All of these count as replies.
+- After one missed question the next one asks again gently, after two it adds a recap of decisions and more time, and after three the host may offer an optional passkey check. Nobody is scored, ranked or removed automatically.
+- The host and the person asked see the same record, in the meeting and in Sessions. The person asked can correct it.
+- Decisions keep their history. Someone whose chat message mentions a replaced decision gets a private reminder that is not recorded.
+- Questions that name someone in the host's chat, or in the host's speech when everyone agrees, are suggested for tracking. Speech pick-up uses the browser's own speech service and keeps no transcript.
+- Anyone can show that an AI assistant is answering for them.
+
+What it cannot show: that someone heard or understood a question, that they listened throughout, who unlocked a device, or that a reply was written without AI help.
+
 ### Accounts and plans
 
 - Sign in and sign up through Clerk.
@@ -153,7 +166,7 @@ For local development, set the client API URL to `http://localhost:3000` and all
 
 ### Set up the database
 
-Set `DATABASE_URL` to your Neon PostgreSQL connection string. On startup, the application creates the `users`, `meetings`, `meeting_participants`, `meeting_messages`, `meeting_message_reactions`, `meeting_seats`, and `meeting_signals` tables if they do not already exist.
+Set `DATABASE_URL` to your Neon PostgreSQL connection string. On startup, the application creates the `users`, `meetings`, `meeting_participants`, `meeting_messages`, `meeting_message_reactions`, `meeting_seats`, `meeting_signals`, `meeting_decisions`, `participation_requests`, `participation_events`, and `participation_passkeys` tables if they do not already exist.
 
 Deploy the client and API together. All API replicas must share the database and LiveKit project. The API requires network access to the LiveKit RoomService endpoint and permissions to administer participants and delete rooms. Route polling requests for each Socket.IO connection to the same replica or use WebSocket transport. See [deployment checks](docs/KNOWN_LIMITATIONS.md).
 
@@ -186,6 +199,7 @@ Vite prints the client URL when it starts. The backend defaults to `http://local
 | `CLERK_SECRET_KEY` | Server | Yes for Clerk server integration | Clerk server secret key. Keep it private. |
 | `LIVEKIT_URL`, `LIVEKIT_API_KEY`, `LIVEKIT_API_SECRET` | Server | Yes | LiveKit room endpoint and token signing credentials. |
 | `CLERK_WEBHOOK_SIGNING_SECRET` | Server | Yes for webhook verification | Secret used to verify Clerk webhook requests. |
+| `PARTICIPATION_RETENTION_DAYS` | Server | No | Days before questions and replies are deleted; defaults to `30`. |
 | `VITE_CLERK_PUBLISHABLE_KEY` | Client | Yes | Clerk publishable key; the client throws an error when it is missing. |
 | `VITE_BASE_URL` | Client | Yes | Base URL used by the API and Socket.IO clients. Socket.IO defaults to `http://localhost:3000` if it is omitted. |
 
@@ -195,9 +209,10 @@ The repository does not include an environment-variable example file. Obtain Cle
 
 1. Open the landing page and sign in, register or enter an invitation. A shared meeting link returns to the meeting after authentication.
 2. Choose New meeting to create a room now or copy a link for later. Both choices consume a creation. You can also paste a code or a link on the dashboard.
-3. Check your camera and microphone privately. Only Join meeting requests attendance. Use HTTPS or localhost for media.
+3. Check your camera and microphone privately. Only Join meeting requests attendance. Use HTTPS or localhost for media and passkeys.
 4. Open More for device controls and layouts. On mobile it also contains sharing, hands and reactions. Leaving keeps the room open. Only the host can end it for everyone.
-5. Use Sessions to filter meetings and review attendance or search chats. Use Settings to change devices, meeting defaults, appearance, notifications and billing.
+5. As the host, open Questions to ask someone or record a decision. Everyone else finds their own record there. On mobile it is under More.
+6. Use Sessions to filter meetings and review attendance or search chats. Use Settings to change devices, meeting defaults, appearance, notifications and billing.
 
 See [redesign report](docs/UI_UX_REDESIGN_REPORT.md), [design system](docs/DESIGN_SYSTEM.md), [accessibility](docs/ACCESSIBILITY.md) and [isolated verification](docs/TESTING.md).
 
@@ -212,6 +227,8 @@ All `/api/meetings` endpoints below are protected by Clerk authentication and ex
 | `GET` | `/api/meetings/stats` | Get the current user’s plan and meeting statistics. | None | Clerk |
 | `GET` | `/api/meetings/sessions` | List up to 20 session summaries with participant and message counts. Pass the returned nextBefore as the before query for older results. | None | Clerk |
 | `GET` | `/api/meetings/sessions/:id` | Get participants and the latest 50 messages. Use before=nextBefore for older messages. `:id` is the meeting code. | None | Clerk |
+| `GET` | `/api/meetings/sessions/:id/participation` | Get questions, replies and decisions. The host gets every question; others get their own. | None | Clerk |
+| `POST` | `/api/meetings/sessions/:id/participation` | Correct your own entry. | `{ "id": "12", "text": "I answered in chat" }` | Clerk |
 | `GET` | `/api/meetings/:meetingId` | Look up a meeting by code and check whether it is active. | `:meetingId` is the meeting code. | Clerk |
 | `POST` | `/api/clerk` | Receive Clerk user webhooks for `user.created`, `user.updated`, and `user.deleted`. | Clerk webhook JSON payload | Clerk webhook signature |
 

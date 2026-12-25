@@ -14,6 +14,7 @@ import {
   PhoneOff,
   ChevronUp,
   Lock,
+  MessageCircleQuestionMark,
 } from "lucide-react";
 import { Icon, Modal } from "./UI";
 import { Selectors } from "./Devices";
@@ -22,6 +23,7 @@ import toast from "react-hot-toast";
 export default function ControlBar({
   rtc: r,
   chat,
+  questions,
   waiting,people,
   togglePeople,
   menu,
@@ -55,6 +57,9 @@ export default function ControlBar({
     ],
     [Smile, "React", "Send a reaction", () => setMenu("Reactions")],
     [Users, "People (" + (1 + r.remoteUsers.length) + ")", "Participants", togglePeople, people],
+    ...(questions
+      ? [[MessageCircleQuestionMark, "Questions", "Questions and decisions", questions.toggle, questions.open]]
+      : []),
   ];
   const controls = [
     [
@@ -73,15 +78,16 @@ export default function ControlBar({
       false,
       r.videoLocked || r.pending.cam,
     ],
-    ...secondary,
+    ...secondary.slice(0, 4),
     [MessageSquare, "Chat", "Toggle In-Meeting Chat", chat.toggleChat, chat.isChatOpen],
+    ...secondary.slice(4),
     [Ellipsis, "More", "More options", () => setMenu("More options")],
   ];
   return (
     <>
       <div className="row dock">
         {controls.map(([Symbol, label, title, action, active, disabled], i) => (
-          <div key={i} className={"ctrl c" + i}>
+          <div key={i} className={"ctrl c" + i + (label === "Questions" ? " questionsControl" : "")}>
             <div className="row">
               <Icon
                 label={title}
@@ -93,6 +99,7 @@ export default function ControlBar({
                 onClick={action}
               >
                 <Symbol size={22} />{i===5&&(waiting||r.raisedHands.length)>0&&<span className="badge">{waiting||r.raisedHands.length}</span>}
+                {label === "Questions" && questions.waiting && <span className="badge" aria-label="One waiting">1</span>}
                 {i === 6 && chat.unreadCount > 0 && <span className="badge">{chat.unreadCount}</span>}
               </Icon>
               {i < 2 && (

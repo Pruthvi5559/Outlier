@@ -45,7 +45,7 @@ function useZoom(resetId, track) {
 }
 
 function VideoTile({
-  track, name, image, local, mirror, screen, camera, hand, host, speaking, quality,
+  track, name, image, delegate, local, mirror, screen, camera, hand, host, speaking, quality,
   muted, pin, tileKey, pinned, measure, fill, setFill, left, top, width, height, zIndex, children, resetId,
 }) {
   const ref = useRef(null), box = useRef(null);
@@ -103,7 +103,7 @@ function VideoTile({
         {pinned && <Pin aria-label="Pinned"/>}
         <span className="sr-only">{activity}</span>
         {screen ? <MonitorUp/> : muted ? <MicOff/> : speaking ? <AudioLines/> : <Mic/>}
-        <span className="cut">{name}{local ? " (you)" : ""}{screen ? " · Screen" : host ? " · Host" : ""}</span>
+        <span className="cut">{name}{local ? " (you)" : ""}{screen ? " · Screen" : host ? " · Host" : delegate ? " · AI assistant" : ""}</span>
         {["poor","lost"].includes(quality) && <SignalLow aria-label="Weak connection"/>}
       </div>
       {!!hand && !screen && <span role="img" className="hand" aria-label={"Hand raised, position "+hand}><Hand size={18}/>{hand}</span>}
