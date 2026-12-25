@@ -692,3 +692,27 @@ test("two people use questions, decisions and the device check in the browser", 
   };
   await participationFlow(t, url, meeting.meetingId, expire);
 });
+
+async function fourPeople(t) {
+  const { meeting } = await api("meetings", "browser", { title: "Q3 platform review", access: { mode: "open", before: true } });
+  const code = meeting.meetingId;
+  const join = async () => {
+    const list = ["Marcus", "Hana", "Oliver"].map((name) => peer(t, name, code));
+    await Promise.all(list.map((client) => event(client, "livekit-token")));
+    return list;
+  };
+  return { code, join };
+}
+
+test("room controls hide while a screen is shared", async (t) => {
+  const { roomControls } = await import("./roomPreview.js");
+  const { code, join } = await fourPeople(t);
+  await roomControls(t, url, code, join);
+});
+
+test("room preview", { skip: !process.env.MIGO_PREVIEW && "Set MIGO_PREVIEW to a script to photograph the room." }, async (t) => {
+  const { roomPreview } = await import("./roomPreview.js");
+  const { code, join } = await fourPeople(t);
+  const { default: script } = await import(process.env.MIGO_PREVIEW);
+  await script({ ...(await roomPreview(t, url, code, join)), code });
+});

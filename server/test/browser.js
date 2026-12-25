@@ -212,7 +212,7 @@ export async function browserFlow(t, apiUrl, seedHistory, addPeers) {
   await button("Share").click();
   await page.locator(".focusTools").waitFor();
   await page.locator('video[data-source="screen"]').waitFor();
-  await page.getByTitle("Toggle In-Meeting Chat").click();
+  await page.getByRole("button", { name: "Toggle In-Meeting Chat", exact: true }).click();
   const field = page.getByPlaceholder("Type a message...");
   await field.fill("ab");await field.press("ArrowLeft");
  await button("Open emoji picker").click();
@@ -260,12 +260,12 @@ export async function browserFlow(t, apiUrl, seedHistory, addPeers) {
   await verifyCameraDenial();
   await button("Join meeting").click();
   await page.getByText("Camera Off", { exact: true }).waitFor();
-  await page.getByTitle("Mute Microphone").waitFor();
+  await page.getByRole("button", { name: "Mute Microphone", exact: true }).waitFor();
   await page.reload();
   await verifyCameraDenial();
   await button("Join meeting").click();
   await page.getByText("Camera Off", { exact: true }).waitFor();
-  await page.getByTitle("Toggle In-Meeting Chat").click();
+  await page.getByRole("button", { name: "Toggle In-Meeting Chat", exact: true }).click();
   await page.getByText("Persist 👋", { exact: true }).waitFor();
   await page.locator(".like[aria-pressed=true]").waitFor();
   await page.evaluate(() => (sessionStorage.signedOut = "yes"));
@@ -277,7 +277,7 @@ export async function browserFlow(t, apiUrl, seedHistory, addPeers) {
   await verifyCameraDenial();
   await button("Join meeting").click();
   await page.getByText("Camera Off", { exact: true }).waitFor();
-  await page.getByTitle("Mute Microphone").waitFor();
+  await page.getByRole("button", { name: "Mute Microphone", exact: true }).waitFor();
   await button("Leave").click();
   await button("End meeting for everyone").click();
   await page.getByText(/ended by the host/).waitFor();

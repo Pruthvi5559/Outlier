@@ -121,7 +121,7 @@ export async function participationFlow(t, apiUrl, code, expire) {
   await button(card, "Done").click();
 
   // Naming someone in chat offers to track the question.
-  await host.getByTitle("Toggle In-Meeting Chat").click();
+  await host.getByRole("button", { name: "Toggle In-Meeting Chat", exact: true }).click();
   const chat = host.getByPlaceholder("Type a message...");
   await chat.fill("Rahul, can you share the login page status?");
   await chat.press("Enter");
@@ -168,7 +168,7 @@ export async function participationFlow(t, apiUrl, code, expire) {
     await host.locator(".decision strong").getByText(choice).waitFor();
   }
   await shot(host, "host-decisions");
-  await rahul.getByTitle("Toggle In-Meeting Chat").click();
+  await rahul.getByRole("button", { name: "Toggle In-Meeting Chat", exact: true }).click();
   const reply = rahul.getByPlaceholder("Type a message...");
   await reply.fill("I'll start setting up MongoDB.");
   await reply.press("Enter");

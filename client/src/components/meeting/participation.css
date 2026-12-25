@@ -1,7 +1,7 @@
 /* Colour follows delivery, never the person: green arrived, amber uncertain. */
 .entryRecord, .requestCard, .questions, .decisions { --amber: #8a5300; --card: var(--bg); }
 .room .entryRecord, .room .requestCard, .room .questions, :root[data-theme="dark"] .entryRecord { --amber: #ffcf7a; }
-.room .entryRecord, .room .questions, .room .decisions { --card: #1d2d49; }
+.room .entryRecord, .room .questions, .room .decisions { --card: var(--raised); }
 
 .askLayer {
   position: absolute;
@@ -11,7 +11,10 @@
   justify-items: center;
   pointer-events: none;
 }
-.stage:has(> .chat) .askLayer { right: 347px; }
+.stage:has(> .chat) .askLayer { right: 372px; }
+/* Clear of the bar that slides over the bottom edge. */
+.overlayBar .askLayer { bottom: 80px; }
+@keyframes askIn { from { opacity: 0; transform: translateY(24px) scale(.97); } }
 .requestCard {
   pointer-events: auto;
   width: min(560px, 100%);
@@ -21,34 +24,32 @@
   gap: 12px;
   padding: 16px 20px 20px;
   color: var(--ink);
-  background: #1a2e4c;
-  border: 1px solid #5c7cab;
+  background: var(--raised);
+  border: 1px solid var(--strong);
   border-radius: 18px;
-  box-shadow: 0 12px 40px #020816a0;
-  animation: enter .22s ease-out;
+  box-shadow: 0 18px 48px #000b;
+  animation: askIn .42s var(--spring);
 }
 .requestCard h2 { font-size: 23px; letter-spacing: -.02em; line-height: 1.25; text-wrap: pretty; }
 .requestCard p { margin: 0; font-size: 15px; }
-.requestCard .spread > span, .requestCard > span[role="status"] { color: #a9c6ff; font-weight: 600; }
+.requestCard .spread > span, .requestCard > span[role="status"] { color: var(--blue); font-weight: 600; }
 .requestCard small { color: var(--muted); font-size: 13px; }
 .requestCard .icon { width: 40px; height: 40px; margin: -6px -8px -6px 0; }
 .requestCard form { display: grid; grid-template-columns: 1fr auto; gap: 8px; }
-.requestCard textarea { resize: none; background: #0e1c33; border-color: #5c7cab; font-size: 16px; }
+.requestCard textarea { resize: none; background: var(--panel); border-color: var(--strong); font-size: 16px; }
 .requestCard form button { height: auto; }
-.call .requestCard button:not(.blue, .plain) { background: #2b4268; }
+.call .requestCard button:not(.blue, .plain) { background: var(--key); }
 .requestCard .ways { display: flex; flex-wrap: wrap; gap: 8px; }
 .requestCard .ways button { height: 42px; padding: 0 12px; gap: 7px; font-size: 14px; flex: 1 1 auto; }
 .call .requestCard .ways button[aria-pressed="true"] { background: var(--primary); }
-.recap { display: grid; gap: 4px; padding: 10px 14px; margin: 0; list-style: none; background: #0e1c33; border-radius: 12px; }
+.recap { display: grid; gap: 4px; padding: 10px 14px; margin: 0; list-style: none; background: var(--panel); border-radius: 10px; }
 .recap time, .decision time { color: var(--muted); font-size: 13px; }
 
-.call .questions { width: 380px; }
-.stage:has(> .questions) .askLayer { right: 392px; }
 .questions .msgs { position: relative; display: grid; align-content: start; gap: 14px; }
 .questions .msgs > p, .questions .decisions > p { margin: 0; font-size: 15px; }
-.segments { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; gap: 4px; padding: 4px; border-radius: 12px; background: #0b1326; }
+.segments { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; gap: 4px; padding: 4px; border-radius: 12px; background: var(--room); }
 .call .segments button { height: 38px; padding: 0 8px; font-size: 14px; background: transparent; box-shadow: none; }
-.call .segments button[aria-pressed="true"] { background: #31507f; }
+.call .segments button[aria-pressed="true"] { background: var(--key-hover); }
 .wideAction { width: 100%; }
 
 .askForm { display: grid; gap: 12px; padding: 14px; border-radius: 14px; background: var(--card); }
@@ -78,7 +79,7 @@
 .quietAction, .call .quietAction, .call .entryActions select {
   height: 36px; min-height: 36px; padding: 0 12px; font-size: 14px; justify-self: start; box-shadow: none;
 }
-.call .quietAction { background: #2b4268; }
+.call .quietAction { background: var(--key); }
 .entryActions select { width: auto; }
 .entryActions { gap: 8px; }
 .entryRecord details, .limits { font-size: 14px; color: var(--muted); }
@@ -97,7 +98,7 @@
 [data-tone="doubt"] .trail li[data-state="missing"]:not(:last-child)::before { border-color: var(--amber); }
 [data-tone="doubt"] .trail li[data-state="missing"]:not(:last-child) small { color: var(--amber); }
 
-.concern { display: grid; gap: 8px; padding: 14px; border: 1px solid #5c7cab; border-radius: 14px; font-size: 14px; }
+.concern { display: grid; gap: 8px; padding: 14px; border: 1px solid var(--strong); border-radius: 14px; font-size: 14px; }
 .concern strong { font-size: 15px; }
 .concern button { height: 40px; padding: 0 12px; font-size: 14px; }
 
@@ -111,13 +112,8 @@
 .recordNotice summary { text-align: center; }
 .recordNotice p { font-size: 14px; margin: 4px 0 0; }
 
-@media (max-width: 1240px) and (min-width: 901px) {
-  .call .dock { gap: 10px; }
-}
 @media (max-width: 900px) {
-  .questionsControl { display: none; }
-  .call .questions { width: 100%; }
-  .askLayer, .stage:has(> .chat) .askLayer, .stage:has(> .questions) .askLayer { right: 0; bottom: 4px; }
+  .askLayer, .stage:has(> .chat) .askLayer { right: 0; bottom: 4px; }
   /* Keep the chat composer and panel header reachable under a card. */
   .stage:has(> .chat) .askLayer { inset: 60px 8px auto; }
   .requestCard { padding: 12px 14px 14px; gap: 10px; }

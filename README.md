@@ -210,7 +210,7 @@ The repository does not include an environment-variable example file. Obtain Cle
 1. Open the landing page and sign in, register or enter an invitation. A shared meeting link returns to the meeting after authentication.
 2. Choose New meeting to create a room now or copy a link for later. Both choices consume a creation. You can also paste a code or a link on the dashboard.
 3. Check your camera and microphone privately. Only Join meeting requests attendance. Use HTTPS or localhost for media and passkeys.
-4. Open More for device controls and layouts. On mobile it also contains sharing, hands and reactions. Leaving keeps the room open. Only the host can end it for everyone.
+4. Open More for device controls and layouts. On mobile it also contains sharing, hands and reactions. Leaving keeps the room open. Only the host can end it for everyone. On a computer, the control bar slides away while someone shares a screen. Move the mouse to the bottom edge to bring it back, or turn this off under Layout.
 5. As the host, open Questions to ask someone or record a decision. Everyone else finds their own record there. On mobile it is under More.
 6. Use Sessions to filter meetings and review attendance or search chats. Use Settings to change devices, meeting defaults, appearance, notifications and billing.
 

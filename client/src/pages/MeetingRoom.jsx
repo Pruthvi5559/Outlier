@@ -2,7 +2,7 @@ import {ReactionLayer} from "../components/meeting/Reactions";
 import { useState, useRef, useEffect, useMemo, useCallback } from "react";
 import { Link, useParams } from "react-router-dom";
 import { useUser, useAuth } from "@clerk/react";
-import { ArrowLeft, Copy, Info, Signal, Maximize, Users, LayoutGrid, Link2 } from "lucide-react";
+import { ArrowLeft, Copy, Info, Signal, Users, Link2, MonitorUp } from "lucide-react";
 import toast from "react-hot-toast";
 import { useLoad, useClock, usePreferences } from "../hooks/workspace";
 import { useChat } from "../hooks/useChat";
@@ -21,6 +21,7 @@ import { duration, copy, meetingCode } from "../utils";
 import "./room.css";
 import "./lobby.css";
 import {useAdmission} from "../hooks/useAdmission";
+import { useAutoHide, useMedia } from "../hooks/useAutoHide";
 import {AccessDialog,RequestAlert} from "../components/meeting/Admission";
 import {useParticipation} from "../hooks/useParticipation";
 import QuestionsPanel from "../components/meeting/QuestionsPanel";
@@ -179,11 +180,6 @@ function Call({ meeting, initial, prefs, change, user, finish }) {
     if ((patch.layout && patch.layout !== "Focus only") || (patch.hideSelf && pinned === "local")) pin(null);
     change(patch);
   }
-  const layoutSelect = (
-    <button onClick={() => setMenu("Meeting layout")} aria-haspopup="dialog">
-      <LayoutGrid size={18} /> Layout
-    </button>
-  );
   const leave = {
     host,
     exit: () => finish("You left the meeting"),
@@ -206,6 +202,17 @@ function Call({ meeting, initial, prefs, change, user, finish }) {
  }
  },[r.status]);
   const panelOpen = people || asking || chat.isChatOpen;
+  // While someone shares, the picture gets the whole height and the bar waits below it.
+  const bar = useRef(null);
+  const roomy = useMedia("(min-width:901px) and (hover:hover) and (pointer:fine)");
+  const overlay = (r.screenShareEnabled || !!presenter) && roomy && options.autoHide;
+  const tucked = useAutoHide(bar, overlay, !!menu || r.status !== "Connected" || r.blocked);
+  const news = chat.unreadCount > 0 || gate.requests.length > 0 || r.raisedHands.length > 0;
+  const status = (
+    <span role="img" className={"signal " + quality} title={"Connection: " + quality} aria-label={"Connection " + quality}>
+      <Signal size={17} />
+    </span>
+  );
   useEffect(() => {
     if (!panelOpen) return;
     const previous = document.activeElement;
@@ -226,7 +233,7 @@ function Call({ meeting, initial, prefs, change, user, finish }) {
   }, [panelOpen, people, asking]);
   return (
     <main
-      className={"room call" + (compact && !panelOpen && !menu ? " compactRoom" : "")}
+      className={"room call" + (compact && !panelOpen && !menu ? " compactRoom" : "") + (overlay ? " overlayBar" : "")}
       ref={root}
       onKeyDown={(e) => {
         if (e.key === "Escape" && !e.target.closest("dialog") && !menu && !e.defaultPrevented) {
@@ -239,25 +246,15 @@ function Call({ meeting, initial, prefs, change, user, finish }) {
       <button className="compactToggle" aria-pressed={compact} onClick={() => setCompact(!compact)}>
         {compact ? "Show controls" : "Hide controls"}
       </button>
+      <h1 className="sr-only">{meeting.title}</h1>
       <div className="row top">
-        <h1 className="sr-only">{meeting.title}</h1>
-        <div className="desk">
-          <img src="/favicon.svg" className="h-9 w-auto" alt="MigoMeet" />
-        </div>
         <strong aria-hidden="true" className="cut">
           {meeting.title}
         </strong>
         <Icon label="Meeting information" onClick={() => setMenu("Meeting information")}>
           <Info size={18} />
         </Icon>
-        <span
-          role="img"
-          className={"signal " + quality}
-          title={"Connection: " + quality}
-          aria-label={"Connection " + quality}
-        >
-          <Signal size={19} />
-        </span>
+        {status}
         <Timer start={meeting.createdAt} />
         <span className="grower" />
         {r.screenShareEnabled && (
@@ -265,28 +262,7 @@ function Call({ meeting, initial, prefs, change, user, finish }) {
             Stop sharing
           </button>
         )}
-        <div className="desk row tools">
-          {invite&&<button onClick={() => copy(link)}>
-            <Link2 size={17} />
-            Copy link
-          </button>}
- {host&&<button onClick={()=>setMenu("Meeting access")}>Access</button>}
-          {layoutSelect}
-          {document.fullscreenEnabled && (
-            <Icon
-              label="Toggle fullscreen"
-              onClick={() =>
-                (document.fullscreenElement
-                  ? document.exitFullscreen()
-                  : root.current.requestFullscreen()
-                ).catch(() => toast.error("Fullscreen unavailable."))
-              }
-            >
-              <Maximize size={18} />
-            </Icon>
-          )}
-        </div>
-        <button aria-label="People" className="mob" onClick={togglePeople}>
+        <button aria-label="People" className="peopleKey" onClick={togglePeople}>
           <Users size={17} />
           {1 + r.remoteUsers.length}{gate.requests.length>0&&<span className="entryCount">+{gate.requests.length}</span>}
         </button>
@@ -296,10 +272,31 @@ function Call({ meeting, initial, prefs, change, user, finish }) {
           {r.status}…
         </div>
       )}
-      {r.blocked && <button onClick={r.resume}>Enable audio playback</button>}
+      {r.blocked && <button className="resume" onClick={r.resume}>Enable audio playback</button>}
       <div className="stage">
         {prefs.reactions!==false&&<ReactionLayer/>}
- <VideoGrid rtc={r} user={{ ...user, delegate: participation.flags.delegate }} {...{ host, options, pinned, pin, resetId, change }} mirror={prefs.mirror !== false} />
+ <VideoGrid rtc={r} user={{ ...user, delegate: participation.flags.delegate }} {...{ host, options, pinned, pin, resetId, change }} panel={panelOpen} mirror={prefs.mirror !== false} />
+        {r.screenShareEnabled && (
+          <div className="sharing" role="status">
+            <MonitorUp size={17} />
+            You’re sharing your screen
+            <button disabled={r.pending.share} onClick={r.toggleScreenShare}>
+              Stop
+            </button>
+          </div>
+        )}
+        {r.admitted && !r.remoteUsers.length && !r.screenShareEnabled && invite && !panelOpen && (
+          <div className="alone">
+            <span>
+              <strong>You’re the only one here</strong>
+              Send the link to bring people in.
+            </span>
+            <button className="blue" onClick={() => copy(link)}>
+              <Link2 size={17} />
+              Copy invite link
+            </button>
+          </div>
+        )}
         <ChatPanel
           {...chat}
           isOpen={chat.isChatOpen}
@@ -321,11 +318,31 @@ function Call({ meeting, initial, prefs, change, user, finish }) {
       </div>
       {host&&!panelOpen&&!menu&&<RequestAlert gate={gate} review={togglePeople}/>}
  {host&&menu==="Meeting access"&&<AccessDialog gate={gate} close={()=>setMenu("")} {...{prefs,change}}/>}
- <ControlBar waiting={gate.requests.length}
+      {overlay && <span className={"peek" + (tucked ? " waiting" : "") + (news ? " news" : "")} aria-hidden="true" />}
+      <ControlBar
+        ref={bar}
+        waiting={gate.requests.length}
+        info={
+          <>
+            <strong className="cut">{meeting.title}</strong>
+            <span className="row">
+              <Timer start={meeting.createdAt} />
+              {status}
+            </span>
+          </>
+        }
+        copyLink={() => copy(link)}
+        fullscreen={
+          document.fullscreenEnabled &&
+          (() =>
+            (document.fullscreenElement ? document.exitFullscreen() : root.current.requestFullscreen()).catch(() =>
+              toast.error("Fullscreen unavailable."),
+            ))
+        }
         rtc={r}
         chat={{ ...chat, toggleChat }}
         questions={{ open: asking, toggle: () => toggleQuestions(), waiting: participation.latest?.state === "open" }}
-        {...{ people, togglePeople, menu, setMenu, prefs, change, leave, layoutSelect }}
+        {...{ people, togglePeople, menu, setMenu, prefs, change, leave, invite, tucked }}
       />
       {menu === "Meeting layout" && (
         <LayoutMenu options={options} update={update} close={() => setMenu("")}

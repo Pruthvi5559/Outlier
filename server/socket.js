@@ -11,7 +11,8 @@ import { AccessToken } from "livekit-server-sdk";
 import {limits, meetingIdPattern} from "./services/meetingPolicy.js";
 import * as participation from "./services/participation.js";
 import {beginCheck, finishCheck} from "./services/deviceCheck.js";
-const meetingReactions = new Set(["👍","❤️","😂","👏","🎉","😮","🔥","🙌"]);
+const messageReactions = new Set(["👍","❤️","😂","👏","🎉","😮","🔥","🙌"]);
+const meetingReactions = new Set(["👋",...messageReactions]);
 
 const getClerkUser = async (userId) => {
     const existingUsers = await sql`SELECT id, name, image, deleted_at FROM users WHERE id = ${userId}`;
@@ -436,7 +437,7 @@ async function hands(room,rows){
         });
 
         ordered("toggle-message-reaction", async ({ roomId, messageId, emoji } = {}) => {
-            if (!isJoined() || roomId !== currentRoomId || !meetingReactions.has(emoji)) return;
+            if (!isJoined() || roomId !== currentRoomId || !messageReactions.has(emoji)) return;
             const now = Date.now();
             if (now - (socket.data.lastMessageReactionAt || 0) < 200) return;
             socket.data.lastMessageReactionAt = now;
