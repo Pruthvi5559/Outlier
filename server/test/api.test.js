@@ -1,82 +1,8 @@
-import { test, before, after, mock } from "node:test";
+import { test } from "node:test";
 import assert from "node:assert/strict";
-import { PGlite } from "@electric-sql/pglite";
 import { io as connect } from "socket.io-client";
+import { api, event, lifecycle, mediaCalls, peer, questionRoom, secondServer, sql, TrackSource, url } from "./harness.js";
 
-// Replace configuration before any application module loads.
-Object.assign(process.env, {
-  DATABASE_URL: "postgres://test:test@localhost/isolated",
-  CLERK_SECRET_KEY: "fixture",
-  LIVEKIT_API_KEY: "fixture",
-  LIVEKIT_API_SECRET: "x".repeat(40),
-  LIVEKIT_URL: "ws://localhost",
-  DOTENV_CONFIG_PATH: "test/no-env-file",
-  ORIGINS: "",
-});
-const { RoomServiceClient, TrackSource } = await import("livekit-server-sdk");
-const mediaCalls = [];
-for (const name of ["updateParticipant", "removeParticipant", "deleteRoom", "mutePublishedTrack"]) {
-  mock.method(RoomServiceClient.prototype, name, async (...args) => {
-    mediaCalls.push([name, ...args]);
-    if (name === "updateParticipant")
-      return {
-        tracks: [
-          { source: TrackSource.MICROPHONE, sid: "mic" },
-          { source: TrackSource.CAMERA, sid: "cam" },
-        ],
-      };
-  });
-}
-const db = new PGlite();
-function sql(parts, ...values) {
-  const query = parts.reduce((s, p, i) => s + (i ? "$" + i : "") + p, "");
-  const run = async (tx) => (await tx.query(query, values)).rows;
-  // Match Neon's lazy tagged query interface for transactions.
-  // oxlint-disable-next-line unicorn/no-thenable
-  return { run, then: (resolve, reject) => run(db).then(resolve, reject) };
-}
-sql.transaction = (queries) =>
-  db.transaction(async (tx) => {
-    const results = [];
-    for (const query of queries) results.push(await query.run(tx));
-    return results;
-  });
-mock.module("@neondatabase/serverless", { exports: { neon: () => sql } });
-mock.module("@clerk/express", {
-  exports: {
-    clerkMiddleware: () => (_req, _res, next) => next(),
-    getAuth: (req) => ({ userId: req.headers.authorization?.replace(/^Bearer /, ""), has: () => false }),
-    clerkClient: { users: { getUser: async (id) => ({ id, firstName: id }) } },
-    verifyToken: async (sub) => ({ sub, exp: Date.now() / 1000 + (sub === "expires" ? 0.5 : 300) }),
-  },
-});
-mock.module("@clerk/express/webhooks", {
-  exports: {
-    verifyWebhook: async (req) => JSON.parse(req.body.toString()),
-  },
-});
-const { initDB } = await import("../config/db.js");
-const { server, io, lifecycle } = await import("../server.js");
-let url;
-before(async () => {
-  await initDB();
-  await initDB();
-  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
-  url = "http://127.0.0.1:" + server.address().port;
-});
-after(async () => {
-  await new Promise((resolve) => io.close(resolve));
-  await lifecycle.drain();
-  await db.close();
-});
-async function api(path, user, body) {
-  const response = await fetch(url + "/api/" + path, {
-    method: body ? "POST" : "GET",
-    headers: { "Content-Type": "application/json", authorization: user || "" },
-    body: JSON.stringify(body),
-  });
-  return { status: response.status, ...(await response.json()) };
-}
 test("authentication, input, lookup, history and account deletion", async () => {
   assert.equal((await api("meetings/stats")).status, 401);
   assert.equal((await api("meetings", "a", { title: 1 })).status, 400);
@@ -100,24 +26,6 @@ test("only one free slot remains at 29 creations", async () => {
   assert.equal((await api("meetings/stats", "quota")).monthlyCount, 30);
 });
 
-function event(client, name) {
-  return new Promise((resolve, reject) => {
-    const timer = setTimeout(() => reject(new Error("Missing " + name)), 5000);
-    client.once(name, (data) => {
-      clearTimeout(timer);
-      resolve(data);
-    });
-  });
-}
-function peer(t, token, roomId, endpoint = url,attempt) {
-  const client = connect(endpoint, { auth: { token }, transports: ["websocket"], forceNew: true });
-  t.after(() => client.disconnect());
-  client.on("connect", () => {
-    client.emit("join-room", { roomId,attempt });
-    client.emit("join-room", { roomId,attempt });
-  });
-  return client;
-}
 test("simultaneous joins, same account tabs, messages, reactions, moderation and end", async (t) => {
   const {
     meeting: { meetingId: roomId },
@@ -495,35 +403,9 @@ test("batch approval reserves capacity, expires and closes with the room",async 
  assert.equal((await status(10)).state,"ended");
 });
 
-async function questionRoom(t, name, guests) {
-  const { meeting } = await api("meetings", name, { access: { mode: "open", before: true } });
-  const roomId = meeting.meetingId;
-  const join = async (user, endpoint) => {
-    const client = peer(t, user, roomId, endpoint);
-    await event(client, "livekit-token");
-    return client;
-  };
-  const host = await join(name);
-  const people = [];
-  for (const guest of guests) people.push(await join(guest));
-  const rpc = (client, action, data = {}) =>
-    client.timeout(5000).emitWithAck("participation-" + action, { roomId, ...data });
-  const mine = async (client) => (await rpc(client, "state")).requests;
-  const expire = async () => {
-    await sql`UPDATE participation_requests SET deadline=now()-interval '1 second' WHERE state='open' AND meeting_id=${meeting.id}`;
-    await lifecycle.settle();
-  };
-  const deliver = async (client) => {
-    const { id } = (await mine(client)).at(-1);
-    for (const type of ["ack", "shown"]) await rpc(client, "receipt", { id, type });
-    return id;
-  };
-  return { roomId, meeting, join, host, people, rpc, mine, expire, deliver };
-}
-
 test("a question is delivered, answered and visible only to the host and that person", async (t) => {
   const room = await questionRoom(t, "asker", ["rahul", "bystander"]);
-  const { host, rpc, mine, expire, deliver } = room;
+  const { host, rpc, mine, deliver, say } = room;
   const [rahul, bystander] = room.people;
   const question = { targetId: "rahul", kind: "answer", question: "which database should we use and why?" };
   const leaked = [];
@@ -554,10 +436,18 @@ test("a question is delivered, answered and visible only to the host and that pe
   assert.deepEqual(leaked, []);
 
   await rpc(host, "ask", { ...question, question: "Any blockers?" });
-  await rahul.timeout(5000).emitWithAck("send-message", { roomId: room.roomId, message: { text: "None today" } });
-  assert.equal((await mine(host)).at(-1).response.type, "chat");
-  await expire();
-  assert.equal((await mine(host)).at(-1).state, "responded");
+  // Chat is only offered to its sender as a possible answer. Nobody else is told.
+  const offered = event(rahul, "participation-match");
+  bystander.on("participation-match", (match) => leaked.push(match));
+  await say(rahul, "None today");
+  const match = await offered;
+  assert.equal((await mine(host)).at(-1).state, "open", "a chat message never closes a question");
+  assert.equal(await rpc(bystander, "link", match), false);
+  assert.equal(await rpc(rahul, "link", { ...match, messageId: "999999" }), false);
+  assert.equal(await rpc(rahul, "link", match), true);
+  const linked = (await mine(host)).at(-1);
+  assert.deepEqual([linked.state, linked.response.type, linked.response.text], ["responded", "chat", "None today"]);
+  assert.deepEqual(leaked, []);
 });
 
 test("missed replies need delivery evidence and escalate gently", async (t) => {
@@ -581,9 +471,9 @@ test("missed replies need delivery evidence and escalate gently", async (t) => {
   await expire();
   assert.equal((await last()).evidence.reason, "audio");
   await ask();
-  await rpc(quiet, "respond", { id: await deliver(quiet), type: "more_time" });
+  await rpc(quiet, "respond", { id: await deliver(quiet), type: "technical" });
   await expire();
-  assert.equal((await last()).state, "declared", "asking for time is never a missed reply");
+  assert.equal((await last()).state, "declared", "a technical problem is never a missed reply");
 
   assert.equal(await ask({ kind: "device" }), false, "no device check before three missed replies");
   for (const step of [1, 2, 3]) {
@@ -633,64 +523,61 @@ test("missed replies need delivery evidence and escalate gently", async (t) => {
 });
 
 test("decisions, assistants and listening consent reach everyone, across servers", async (t) => {
-  const { Server } = await import("socket.io");
-  const { setupSocketIO } = await import("../socket.js");
-  const { createServer } = await import("node:http");
-  const http = createServer();
-  const other = new Server(http);
-  const state = setupSocketIO(other);
-  await new Promise((resolve) => http.listen(0, "127.0.0.1", resolve));
-  t.after(async () => {
-    await new Promise((resolve) => other.close(resolve));
-    await state.drain();
-  });
   const room = await questionRoom(t, "lead", []);
   const { host, rpc, mine } = room;
-  const guest = await room.join("remote", "http://127.0.0.1:" + http.address().port);
+  const guest = await room.join("remote", (await secondServer(t)).url);
 
   const decided = event(guest, "participation-decisions");
   assert.equal(await rpc(guest, "decision", { topic: "Database", choice: "MySQL" }), false);
   assert.equal(await rpc(host, "decision", { topic: "Database", choice: "MongoDB" }), true);
   assert.equal((await decided)[0].choice, "MongoDB");
-  await rpc(host, "decision", { topic: "Database", choice: "PostgreSQL" });
+  await rpc(host, "decision", { topic: "database ", choice: "PostgreSQL" });
   const { decisions } = await rpc(guest, "state");
-  assert.deepEqual(decisions.map((d) => d.choice), ["MongoDB", "PostgreSQL"]);
+  assert.deepEqual(decisions.map((d) => [d.topic, d.choice, d.version]), [["Database", "MongoDB", 1], ["Database", "PostgreSQL", 2]]);
+  assert.equal(decisions[1].previousId, decisions[0].id);
+  assert.equal(decisions[1].author, "lead");
   assert.equal(await rpc(host, "decision", { remove: decisions[0].id }), true);
 
-  const listening = event(guest, "participation-flags");
-  assert.equal(await rpc(guest, "flags", { listening: true }), false);
-  assert.equal(await rpc(host, "flags", { listening: true }), true);
-  assert.equal((await listening).listening, true);
-  const consent = event(host, "participation-flags");
-  await rpc(guest, "flags", { listen: true, delegate: true });
-  const flags = await consent;
-  assert.deepEqual([flags.listen, flags.delegate], [true, true]);
+  // Speech is off until the host allows it, and then until everyone agrees.
+  const consent = (client, feature, granted) => client.timeout(5000).emitWithAck("consent-update", { roomId: room.roomId, feature, granted });
+  const heard = (client, text, segmentId = crypto.randomUUID()) => rpc(client, "segment", { segmentId, text, from: 2000, to: 500 });
+  assert.equal(await consent(guest, "listening", true), false);
+  assert.equal((await room.rest("policy", "remote", { speech: true }, "PATCH")).status, 403);
+  const changed = event(guest, "meeting-policy-update");
+  assert.equal((await room.rest("policy", "lead", { speech: true }, "PATCH")).policy.speech, true);
+  assert.equal((await changed).policy.speech, true);
+  assert.equal(await heard(host, "remote, is the login page ready"), false, "nobody has agreed yet");
+  const flags = event(host, "participation-flags");
+  assert.equal(await consent(guest, "listening", true), true);
+  assert.equal((await flags).listen, true);
+  const suggestion = event(host, "participation-suggestion");
+  assert.equal(await heard(host, "remote, is the login page ready"), true);
+  assert.deepEqual((await suggestion).detail.targets, ["remote"]);
+  assert.equal(await heard(guest, "we decided on MySQL"), false, "their own microphone needs its own yes");
+  await consent(guest, "microphone", true);
+  const proposal = event(host, "participation-suggestion");
+  assert.equal(await heard(guest, "Let's go with Redis for the cache"), true);
+  const idea = await proposal;
+  assert.deepEqual([idea.type, idea.detail.choice, idea.detail.topic], ["decision", "Redis", "cache"]);
+  assert.equal((await rpc(guest, "state")).decisions.length, 1, "a proposal is not a decision");
+  assert.equal(await rpc(guest, "suggestion", { id: idea.id, action: "use" }), false);
+  assert.equal(await rpc(host, "suggestion", { id: idea.id, action: "use" }), true);
+  assert.equal(await rpc(host, "suggestion", { id: idea.id, action: "use" }), false, "a draft works once");
+  assert.equal((await rpc(guest, "state")).decisions.at(-1).choice, "Redis");
+  // A newcomer has not agreed yet, so listening pauses. Withdrawing stops it for good.
+  const late = await room.join("newcomer");
+  assert.equal(await heard(host, "remote, can you hear me"), false);
+  assert.equal(await consent(late, "listening", true), true);
+  assert.equal(await heard(host, "remote, can you hear me"), true);
+  await consent(guest, "microphone", false);
+  assert.equal(await heard(guest, "I'll fix the login page by Friday"), false);
 
+  assert.equal(await rpc(guest, "flags", { delegate: "representative" }), true);
   const invite = event(guest, "participation-update");
   await rpc(host, "ask", { targetId: "remote", kind: "update", question: "How is the login page?" });
   const { id } = await invite;
   await rpc(guest, "respond", { id, type: "text", text: "It is finished" });
   assert.equal((await mine(host))[0].state, "assistant", "a declared assistant never counts as the person");
-});
-
-test("two people use questions, decisions and the device check in the browser", async (t) => {
-  const { participationFlow } = await import("./participationBrowser.js");
-  const { meeting } = await api("meetings", "Asha", { title: "Project review", access: { mode: "open", before: true } });
-  const expire = async () => {
-    await sql`UPDATE participation_requests SET deadline=now()-interval '1 second' WHERE state='open' AND meeting_id=${meeting.id}`;
-    await lifecycle.settle();
-  };
-  // The panel offers one check. A second one here covers a returning passkey.
-  expire.offerCheck = async () => {
-    const [seat] = await sql`SELECT socket_id FROM meeting_seats WHERE room=${meeting.meetingId} AND user_id='Asha'`;
-    const client = io.sockets.sockets.get(seat.socket_id);
-    const { ask } = await import("../services/participation.js");
-    const id = await ask(meeting.meetingId, meeting.id, "Asha", { targetId: "Rahul", kind: "device" });
-    assert.ok(id && client);
-    const { records } = await import("../services/participation.js");
-    io.to(meeting.meetingId).emit("participation-update", (await records(meeting.id, { id }))[0]);
-  };
-  await participationFlow(t, url, meeting.meetingId, expire);
 });
 
 async function fourPeople(t) {

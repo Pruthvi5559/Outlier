@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { clientServer } from "./browser.js";
 
 // Two people in a real browser: Asha hosts, Rahul is asked questions.
-export async function participationFlow(t, apiUrl, code, expire) {
+async function twoPeople(t, { url: apiUrl, code }) {
   // Passkeys need a domain name, so this run uses localhost.
   const vite = await clientServer(apiUrl, "localhost");
   const browser = await chromium.launch({ channel: process.env.TEST_BROWSER || "msedge", headless: true });
@@ -71,6 +71,25 @@ export async function participationFlow(t, apiUrl, code, expire) {
     await card.getByRole("heading", { name: question }).waitFor();
     await entry.locator('.trail li[data-state="done"]').nth(2).waitFor();
   }
+  const speak = (page, on) =>
+    page.evaluate((value) => {
+      window.currentRoom.localParticipant.isSpeaking = value;
+      window.currentRoom.listeners.ActiveSpeakersChanged();
+    }, on);
+  const write = async (page, text) => {
+    const box = page.getByPlaceholder("Type a message...");
+    if (!(await box.isVisible())) await page.getByRole("button", { name: "Toggle In-Meeting Chat", exact: true }).click();
+    await box.fill(text);
+    await box.press("Enter");
+  };
+  const tab = (page, name) => page.locator(".questions .segments").first().getByRole("button", { name, exact: true }).click();
+  return { root, browser, host, rahul, card, entry, errors, button, shot, fits, ask, speak, write, tab };
+}
+
+// Asking, answering, more time, chat matches and speech pick-up.
+export async function questionsFlow(t, room) {
+  const { host, rahul, card, entry, errors, button, shot, fits, ask, speak, write, tab } = await twoPeople(t, room);
+  const { expire } = room;
 
   // Ask from the panel, answer from the card, and compare what both people see.
   await button(host, "Questions and decisions").click();
@@ -107,35 +126,53 @@ export async function participationFlow(t, apiUrl, code, expire) {
   await shot(host, "host-task-done");
   await button(card, "Done").click();
 
-  // Speaking counts even when the card is never touched.
+  // More time is real: both people see the same new deadline, once per tap.
   await ask("Any blockers today?");
-  await rahul.evaluate(() => {
-    window.currentRoom.localParticipant.isSpeaking = true;
-    window.currentRoom.listeners.ActiveSpeakersChanged();
-  });
-  await entry.getByText("Spoke after the question").waitFor();
-  await rahul.evaluate(() => {
-    window.currentRoom.localParticipant.isSpeaking = false;
-    window.currentRoom.listeners.ActiveSpeakersChanged();
-  });
+  const due = (page) => page.locator(".countdown time").first().getAttribute("datetime");
+  await entry.locator(".countdown").waitFor();
+  const before = await due(card);
+  assert.equal(await due(entry), before);
+  await button(card, "Need more time").click();
+  await card.getByText("Asha sees the same new time.").waitFor();
+  await entry.locator(".countdown").getByText(/more time added/).waitFor();
+  const after = await due(card);
+  assert.equal(Date.parse(after) - Date.parse(before), 120_000);
+  assert.equal(await due(entry), after);
+  await shot(rahul, "card-more-time");
+  await shot(host, "host-more-time");
+
+  // Speaking is only an answer once the person says it was.
+  await speak(rahul, true);
+  await card.getByText("Was that your answer?").waitFor();
+  await speak(rahul, false);
+  await entry.getByText("Waiting for a reply").waitFor();
+  await shot(rahul, "card-spoke");
+  await button(card, "Yes, that was it").click();
+  await entry.getByText("Answered out loud").waitFor();
   await button(card, "Done").click();
 
-  // Naming someone in chat offers to track the question.
-  await host.getByRole("button", { name: "Toggle In-Meeting Chat", exact: true }).click();
-  const chat = host.getByPlaceholder("Type a message...");
-  await chat.fill("Rahul, can you share the login page status?");
-  await chat.press("Enter");
+  // Naming someone in chat offers to track the question. Their own chat reply
+  // is offered back to them before it counts.
+  await write(host, "Rahul, can you share the login page status?");
   await host.getByRole("heading", { name: "Can you share the login page status?" }).waitFor();
   await shot(host, "host-suggestion");
   await button(host, "Send to Rahul").click();
   await card.getByRole("heading", { name: "Can you share the login page status?" }).waitFor();
-  await button(card, "Need more time").click();
-  await card.getByText("Asked for more time").waitFor();
+  await write(rahul, "It is live on staging");
+  await card.getByText("Was that your answer?").waitFor();
+  await shot(rahul, "card-chat-match");
+  await fits(rahul, "chat match");
+  await button(card, "Yes, that was it").click();
   await button(card, "Done").click();
+  await button(rahul, "Close chat").click();
 
-  // Speech pick-up starts only after everyone agrees.
+  // Speech pick-up starts only after the host allows it and everyone agrees.
   await button(host, "Questions and decisions").click();
-  await host.getByText("Pick up questions I say out loud").click();
+  await entry.getByText("It is live on staging").waitFor();
+  await tab(host, "Settings");
+  await shot(host, "host-settings");
+  await host.getByText("Speech pick-up").click();
+  await host.getByText("0 of 1 people have agreed. It starts when everyone does.").waitFor();
   assert.equal(await host.evaluate(() => !!window.speech), false);
   await card.getByText("Is that okay with you?").waitFor();
   await shot(rahul, "consent");
@@ -144,6 +181,10 @@ export async function participationFlow(t, apiUrl, code, expire) {
   assert.equal(await host.evaluate(() => !!window.speech), false, "a muted host is never transcribed");
   await button(host, "Unmute Microphone").click();
   await host.waitForFunction(() => !!window.speech);
+  assert.equal(await rahul.evaluate(() => !!window.speech), false, "Rahul did not share a microphone");
+  await speak(host, true);
+  await host.waitForTimeout(300);
+  await speak(host, false);
   await host.evaluate(() => {
     const result = Object.assign([{ transcript: "okay so rahul which page is left" }], { isFinal: true });
     window.speech.onresult({ resultIndex: 0, results: [result] });
@@ -151,6 +192,7 @@ export async function participationFlow(t, apiUrl, code, expire) {
   await button(host, "Send to Rahul").click();
   await card.getByRole("heading", { name: "Which page is left?" }).waitFor();
   // The fixture reports no audio statistics, so a spoken question stays uncertain.
+  await tab(host, "Questions");
   await entry.locator('.trail li[data-state="done"]').nth(2).waitFor();
   await expire();
   await entry.getByText("Delivery uncertain").waitFor();
@@ -159,24 +201,130 @@ export async function participationFlow(t, apiUrl, code, expire) {
   await fits(host, "host record");
   await button(card, "Hide question").click();
 
-  // A changed decision and an out-of-date message.
-  await button(host, "Decisions").click();
+  // Saying no later stops it at once.
+  await button(rahul, "More options").click();
+  await rahul.getByRole("dialog").getByRole("button", { name: "Questions" }).click();
+  await tab(rahul, "Privacy");
+  await shot(rahul, "privacy");
+  await fits(rahul, "privacy");
+  await rahul.getByText("Asha can use speech pick-up").click();
+  await host.waitForFunction(() => !window.speech);
+  assert.deepEqual(errors, []);
+}
+
+// Decisions, private reminders, tasks, catch-ups, roles, breaks and permissions.
+export async function planFlow(t, room) {
+  const { host, rahul, card, errors, button, shot, fits, write, tab } = await twoPeople(t, room);
+  await button(host, "Questions and decisions").click();
+  await tab(host, "Plan");
+  await host.getByLabel("Next topic").fill("Database");
+  await button(host, "Start").click();
+  await host.getByText("Now discussing").waitFor();
   for (const choice of ["MongoDB", "PostgreSQL"]) {
-    await host.getByLabel("Topic").fill("Database");
+    await host.getByLabel("Topic", { exact: true }).fill("Database");
     await host.getByLabel("What the team agreed").fill(choice);
     await button(host, "Record decision").click();
     await host.locator(".decision strong").getByText(choice).waitFor();
   }
-  await shot(host, "host-decisions");
-  await rahul.getByRole("button", { name: "Toggle In-Meeting Chat", exact: true }).click();
-  const reply = rahul.getByPlaceholder("Type a message...");
-  await reply.fill("I'll start setting up MongoDB.");
-  await reply.press("Enter");
+  await button(host, "Add a task").click();
+  await host.getByLabel("Task", { exact: true }).fill("Move the users table");
+  await host.getByLabel("Who").selectOption({ label: "Rahul" });
+  await host.getByLabel("By when").fill("Friday");
+  await button(host, "Add task").click();
+  await host.locator(".tasks li").getByText("Move the users table").waitFor();
+  await shot(host, "host-plan");
+  await fits(host, "plan");
+
+  // Only Rahul sees the reminder, and can explain or propose a change.
+  await write(rahul, "I will implement MongoDB");
   await card.getByText(/The team switched to PostgreSQL/).waitFor();
   await shot(rahul, "nudge");
-  await button(card, "Got it").click();
+  await fits(rahul, "nudge");
+  assert.equal(await host.getByText("Only you can see this").count(), 0);
+  await button(card, "I’m moving old data").click();
+  await card.waitFor({ state: "detached" });
+  await write(rahul, "Should we go back to MongoDB?");
+  await button(card, "Suggest MongoDB to Asha").click();
+  await host.getByText("Rahul may have named a decision").waitFor();
+  await shot(host, "host-proposal");
+  await button(host, "Dismiss note").click();
   await button(rahul, "Close chat").click();
-  await button(host, "Questions").first().click();
+
+  // A catch-up is a draft until the host shares it.
+  await button(host, "Write a catch-up").click();
+  const text = host.getByLabel("Check it before sharing");
+  assert.match(await text.inputValue(), /Database: PostgreSQL \(was MongoDB\)\.\nRahul: Move the users table, by Friday\./);
+  await shot(host, "host-catchup");
+  await button(host, "Share catch-up").click();
+  await card.getByText("A catch-up from Asha").waitFor();
+  await shot(rahul, "catchup");
+  await button(card, "Got it").click();
+  await host.getByLabel("Quick check for everyone").fill("Is the new plan clear?");
+  await button(host, "Ask all").click();
+  await button(card, "All clear").click();
+  await host.getByText("1 clear").waitFor();
+
+  // Roles, and a break that pauses questions.
+  await tab(host, "People");
+  await host.getByLabel("Role of Rahul").selectOption("owner");
+  await host.getByLabel("What Rahul works on").fill("Database migration");
+  await host.getByLabel("What Rahul works on").press("Enter");
+  await button(rahul, "More options").click();
+  await rahul.getByRole("dialog").getByRole("button", { name: "Questions" }).click();
+  await tab(rahul, "Privacy");
+  await rahul.getByText("I’m on a break").click();
+  await host.locator(".tile .tag").getByText("Rahul · On a break").waitFor();
+  await host.locator(".person .status").getByText("On a break").waitFor();
+  await shot(host, "host-people");
+  await button(host, "Ask a question").click();
+  await host.getByLabel("Your question").fill("Are you there?");
+  await button(host, "Send").click();
+  await host.getByText("They are on a break. You can wait until they are back.").waitFor();
+  await shot(host, "host-break");
+  assert.equal(await card.count(), 0);
+  await button(host, "Cancel").click();
+  await rahul.getByText("I’m on a break").click();
+
+  // The host lets questions about a decision go out by themselves.
+  await tab(host, "Settings");
+  await host.getByLabel("Send clear ones for me").click();
+  await host.waitForFunction(() => document.querySelectorAll(".choices input")[2].checked);
+  await tab(host, "Plan");
+  await button(host, "Change Database").click();
+  await host.getByLabel("What the team agreed").fill("SQLite");
+  await button(host, "Record decision").click();
+  await card.getByRole("heading", { name: /Database is now SQLite. Does that change anything for “Move the users table”/ }).waitFor();
+  await shot(rahul, "card-automatic");
+  await button(card, "Hide question").click();
+
+  // Camera check-ins are a separate yes, and the host learns nothing.
+  await tab(host, "Settings");
+  await host.getByText("Camera check-ins").click();
+  await card.getByText("Want a private nudge if you drift off camera?").waitFor();
+  await shot(rahul, "camera-consent");
+  await button(card, "Turn on for me").click();
+  await card.waitFor({ state: "detached" });
+  await rahul.getByRole("checkbox", { name: /Camera check-ins/ }).waitFor();
+  assert.equal(await rahul.getByRole("checkbox", { name: /Camera check-ins/ }).isChecked(), true);
+  await tab(rahul, "Plan");
+  await rahul.getByLabel("Progress of Move the users table").selectOption("done");
+  await shot(rahul, "own-plan");
+  await fits(rahul, "own plan");
+  assert.deepEqual(errors, []);
+}
+
+// Three missed questions, private help, the optional check, review and history.
+export async function reviewFlow(t, room) {
+  const { root, host, rahul, card, entry, errors, button, shot, fits, ask, tab } = await twoPeople(t, room);
+  const { code, expire, offerCheck } = room;
+  await button(host, "Questions and decisions").click();
+
+  await tab(host, "Plan");
+  await host.getByLabel("Topic", { exact: true }).fill("Database");
+  await host.getByLabel("What the team agreed").fill("PostgreSQL");
+  await button(host, "Record decision").click();
+  await host.locator(".decision").waitFor();
+  await tab(host, "Questions");
 
   // Three delivered questions without a reply, then an optional device check.
   for (const [i, question] of ["Where is the report?", "Is the demo ready?", "Who tests on Friday?"].entries()) {
@@ -197,16 +345,28 @@ export async function participationFlow(t, apiUrl, code, expire) {
     options: { protocol: "ctap2", transport: "internal", hasResidentKey: true, hasUserVerification: true, isUserVerified: true, automaticPresenceSimulation: true },
   });
   for (const round of ["enroll", "return"]) {
-    if (round === "return") await expire.offerCheck();
+    if (round === "return") await offerCheck();
     else await button(host, "Offer a device check").click();
     await card.getByText("Asha asks for a quick device check").waitFor();
     if (round === "enroll") await shot(rahul, "device-check");
     await button(card, "Confirm on this device").click();
-    await card.getByText("Device unlock confirmed").waitFor();
-    await entry.getByText(/does not show who/).waitFor();
+    await card.getByText(round === "enroll" ? "New passkey created" : "Device unlock confirmed").waitFor();
+    await entry.getByText(round === "enroll" ? /shows less than one used before/ : /does not show who/).waitFor();
     assert.equal(await entry.locator('.trail li[data-state="done"]').count(), 4);
     await button(card, "Done").click();
   }
+
+  // The host sees the whole story before choosing, and nothing happens by itself.
+  await host.getByRole("button", { name: "See what happened" }).first().click();
+  const review = host.getByRole("dialog");
+  await review.getByText("Private reminder shown").waitFor();
+  await review.getByText("Private recap offered").waitFor();
+  await shot(host, "host-timeline");
+  await button(review, "Check in privately").click();
+  await card.getByText("Is everything okay?").waitFor();
+  await shot(rahul, "contact");
+  await button(card, "I’m here").click();
+  await card.waitFor({ state: "detached" });
 
   // The person asked can correct the shared record and declare an assistant.
   await button(rahul, "More options").click();
@@ -220,8 +380,9 @@ export async function participationFlow(t, apiUrl, code, expire) {
   await shot(rahul, "own-record");
   await shot(host, "host-corrected");
   await fits(rahul, "record");
-  await rahul.getByText("An AI assistant is answering for me").click();
-  await host.locator(".tile .tag").getByText("Rahul · AI assistant").waitFor();
+  await tab(rahul, "Privacy");
+  await rahul.getByLabel(/AI help in this meeting/).selectOption("representative");
+  await host.locator(".tile .tag").getByText("Rahul · AI representative").waitFor();
   for (const [width, height] of [[320, 568], [768, 1024], [1024, 768], [1280, 720], [844, 390]]) {
     await host.setViewportSize({ width, height });
     await host.waitForTimeout(60);

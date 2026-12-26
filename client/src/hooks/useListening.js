@@ -2,8 +2,8 @@ import { useEffect, useState } from "react";
 
 const Recognition = globalThis.SpeechRecognition || globalThis.webkitSpeechRecognition;
 
-// Transcribes only this browser's microphone, and only while enabled. Text is
-// handed over sentence by sentence and never stored or sent to MigoMeet.
+// Turns this browser's own microphone into text, and only while enabled. Each
+// finished sentence is handed over once and not kept here.
 export function useListening(enabled, onText) {
   const [blocked, block] = useState(false);
   const running = !!(enabled && Recognition && !blocked);

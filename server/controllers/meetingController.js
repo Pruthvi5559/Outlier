@@ -1,7 +1,7 @@
 import { cursor, messagePage } from "../services/history.js";
 import { durationSeconds, limits, meetingIdPattern, monthlyFreeLimit } from "../services/meetingPolicy.js";
 import { sql } from "../config/db.js";
-import { addNote, decisions, records, retentionDays } from "../services/participation.js";
+import { policy } from "../services/privacy/policy.js";
 
 const generateMeetingId = () => {
   const chars = "abcdefghijklmnopqrstuvwxyz";
@@ -78,6 +78,7 @@ export const getMeeting = async (req, res) => {
     return res.status(400).json({ error: "This meeting has ended" });
   }
 
+  const settings = await policy(meeting.id);
   res.json({
     meeting: {
       id: meeting.id,
@@ -87,7 +88,8 @@ export const getMeeting = async (req, res) => {
         ? "The host removed you from this meeting."
         : meeting.seats>=limits(meeting.plan).maxParticipants?"Meeting capacity reached.":null,
  full:!meeting.removed&&meeting.seats>=limits(meeting.plan).maxParticipants,
-      access: { ...meeting.access_policy, retentionDays },
+      access: { ...meeting.access_policy, retentionDays: settings.retentionDays,
+        features: ["speech", "camera", "ai"].filter((name) => settings[name]) },
       status: meeting.status,
       createdAt: meeting.created_at,
       host: {
@@ -199,35 +201,6 @@ export const getSessionDetails = async (req, res) => {
     meeting: { ...formatSession(m, participants, messages), nextBefore, messageCount: count.total },
   });
 };
-
-// The host reviews every record. Everyone else sees only their own.
-export const getParticipation = async (req, res) => {
-  const meeting = await participationMeeting(req);
-  if (!meeting) return res.status(404).json({ error: "Session details not found" });
-  const host = meeting.host_id === req.user.id;
-  res.json({
-    host,
-    retentionDays,
-    requests: await records(meeting.id, host ? {} : { user: req.user.id }),
-    decisions: await decisions(meeting.id),
-  });
-};
-
-export const correctParticipation = async (req, res) => {
-  const meeting = await participationMeeting(req);
-  if (!meeting) return res.status(404).json({ error: "Session details not found" });
-  if (!(await addNote(req.body?.id, meeting.id, req.user.id, req.body?.text))) {
-    return res.status(400).json({ error: "The correction could not be saved." });
-  }
-  res.json({ saved: true });
-};
-
-async function participationMeeting(req) {
-  const [meeting] = await sql`SELECT m.id, m.host_id FROM meetings m WHERE m.meeting_id = ${req.params.id}
-    AND (m.host_id = ${req.user.id} OR EXISTS (
-      SELECT 1 FROM meeting_participants p WHERE p.meeting_id = m.id AND p.user_id = ${req.user.id}))`;
-  return meeting;
-}
 
 function summary(m) {
   return {

@@ -3,6 +3,7 @@ import { useApi, useLoad } from "../../hooks/workspace";
 import { State } from "../UI";
 import DecisionLog from "../meeting/DecisionLog";
 import RecordEntry from "../meeting/RecordEntry";
+import { CatchUps, Tasks } from "../meeting/PlanPanel";
 
 export default function ParticipationTab({ path }) {
   const call = useApi(),
@@ -10,7 +11,7 @@ export default function ParticipationTab({ path }) {
   if (!data) return <State {...{ error, retry }} />;
   async function correct(id, text) {
     try {
-      await call(path, { method: "POST", data: { id, text } });
+      await call(path, { method: "POST", data: { id, text, op: crypto.randomUUID() } });
       retry();
       return true;
     } catch {
@@ -34,6 +35,13 @@ export default function ParticipationTab({ path }) {
         <>
           <h3>Decisions</h3>
           <DecisionLog decisions={data.decisions} />
+        </>
+      )}
+      {!!data.actions.length && <Tasks actions={data.actions} />}
+      {!!data.summaries.length && (
+        <>
+          <h3>Catch-ups</h3>
+          <CatchUps summaries={data.summaries} />
         </>
       )}
     </div>

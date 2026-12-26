@@ -8,8 +8,10 @@ export const clearAudio = 0.9;
 // recorded as "no response" when every delivery check passed.
 export function decide({ spoken, evidence }) {
   if (!evidence.ack) return { state: "unreachable", reason: "not_received" };
-  if (!evidence.shown) return { state: "uncertain", reason: "not_shown" };
   if (evidence.dropped) return { state: "uncertain", reason: "dropped" };
+  if (!evidence.shown) return { state: "uncertain", reason: "not_shown" };
+  // They may have answered aloud. Nobody has confirmed it, so it stays open to review.
+  if (evidence.spoke) return { state: "uncertain", reason: "spoke" };
   if (spoken && !(evidence.audio >= clearAudio)) return { state: "uncertain", reason: "audio" };
   return { state: "no_response" };
 }

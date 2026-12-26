@@ -1,61 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { describe, stages, spotQuestion, staleDecision } from "../src/lib/participation.js";
-import { audioQuality, readSample } from "../src/lib/deliveryStats.js";
-
-const people = [
-  { userId: "r", userName: "Rahul Sharma" },
-  { userId: "p", userName: "Priya N" },
-  { userId: "p2", userName: "Priya K" },
-  { userId: "w", userName: "Will Smith" },
-];
-const spot = (text) => spotQuestion(text, people);
-
-test("direct questions are picked up from typed and unpunctuated speech", () => {
-  assert.deepEqual(spot("Rahul, which database should we use and why?"), {
-    targets: ["r"],
-    question: "Which database should we use and why?",
-  });
-  assert.deepEqual(spot("okay lets move on rahul which database should we use"), {
-    targets: ["r"],
-    question: "Which database should we use?",
-  });
-  assert.deepEqual(spot("What do you think, Rahul?"), { targets: ["r"], question: "What do you think?" });
-  assert.equal(spot("Rahul can you share your update").question, "Can you share your update?");
-  assert.deepEqual(spot("rahull what is left").targets, ["r"], "one letter off in a transcript");
-});
-
-test("a shared first name is left for the host to resolve", () => {
-  assert.deepEqual(spot("Priya, are the slides ready?").targets, ["p", "p2"]);
-});
-
-test("mentions and ordinary sentences are not questions to someone", () => {
-  for (const text of [
-    "Rahul finished the login page.",
-    "I spoke to Rahul yesterday",
-    "Will you all be here tomorrow?",
-    "Which database should we use?",
-    "Thanks Rahul!",
-    "",
-  ])
-    assert.equal(spot(text), null, text);
-});
-
-const decisions = [
-  { id: "1", topic: "Database", choice: "MongoDB", at: "2026-01-01T10:00:00Z" },
-  { id: "2", topic: "Hosting", choice: "Render", at: "2026-01-01T10:05:00Z" },
-  { id: "3", topic: "database", choice: "PostgreSQL", at: "2026-01-01T10:15:00Z" },
-];
-test("a message about a replaced decision is noticed", () => {
-  const found = staleDecision("I'll start setting up MongoDB.", decisions);
-  assert.equal(found.old, "MongoDB");
-  assert.equal(found.current.choice, "PostgreSQL");
-  assert.equal(staleDecision("Moving data from MongoDB to PostgreSQL", decisions), null);
-  assert.equal(staleDecision("Render is slow today", decisions), null);
-  assert.equal(staleDecision("I like mongodbish names", decisions), null);
-  const back = [...decisions, { id: "4", topic: "Database", choice: "MongoDB", at: "2026-01-01T10:20:00Z" }];
-  assert.equal(staleDecision("I'll set up MongoDB", back), null, "the team switched back");
-});
+import { byTopic, describe, situation, stages, timeLeft, timeline } from "../src/lib/participation.js";
+import { audioQuality, readSample, samplesAround } from "../src/lib/deliveryStats.js";
+import { presenceTracker } from "../src/lib/presence.js";
 
 test("audio quality matches the report and ignores natural silence", () => {
   const start = { total: 0, concealed: 0, silent: 0 };
@@ -95,4 +42,59 @@ test("the delivery trail shows how far a question got", () => {
   ]);
   assert.deepEqual(trail({ spoken: true, evidence: { ack: "t1", shown: "t2", audio: 0.6 } })[3], ["Clear audio", "missing"]);
   assert.deepEqual(trail({ evidence: { ack: "t1" } })[2], ["On screen", "waiting"]);
+});
+
+test("a spoken question is matched to the seconds it was spoken in", () => {
+  const samples = [0, 2, 4, 6, 8].map((n) => ({ at: n * 1000, total: n * 48000, concealed: n >= 6 ? 48000 : 0, silent: 0 }));
+  const clear = (from, to) => audioQuality(...samplesAround(samples, from, to));
+  assert.equal(clear(500, 3500), 1, "trouble after the question does not matter");
+  assert.equal(clear(4100, 5900), 0.5, "trouble during it does");
+  assert.equal(clear(-500, 3000), null, "asked before measuring began");
+  assert.equal(clear(5000, 9000), null, "not measured to the end");
+  assert.equal(clear(NaN, NaN), null);
+});
+
+test("camera check-ins are slow, cautious and reset when unsure", () => {
+  const run = (steps) => {
+    const see = presenceTracker();
+    return steps.map(([seen, at]) => see(seen, at * 1000)?.status).filter(Boolean);
+  };
+  const every = (seen, from, to) => Array.from({ length: (to - from) / 2 }, (_, i) => [seen, from + i * 2]);
+  assert.deepEqual(run(every("person", 0, 200)), ["seen"], "only changes are sent");
+  assert.deepEqual(run([...every("person", 0, 10), ...every("no_person", 10, 38)]), ["seen"]);
+  assert.deepEqual(run([...every("person", 0, 10), ...every("no_person", 10, 110), ["person", 110]]), ["seen", "away_short", "away_long", "seen"]);
+  assert.deepEqual(run([...every("no_person", 0, 60), ...every("camera_off", 60, 100), ...every("no_person", 100, 128)]), ["away_short", "unknown"], "a camera turned off is never absence");
+  assert.deepEqual(run([["no_person", 0], ["no_person", 95]]), [], "a sleeping laptop proves nothing");
+});
+
+test("every situation has a reason and staying quiet is never a problem", () => {
+  assert.equal(situation(undefined).title, "Listening");
+  for (const reason of ["quiet", "observer", "open", "break", "assistant", "asked", "replied", "reminder", "recap", "missed", "exhausted", "trouble", "disputed", "delivery"])
+    assert.doesNotMatch(Object.values(situation({ reason })).join(" "), /absent|asleep|ignor|fake|inattentive|undefined/i, reason);
+  assert.match(situation({ reason: "exhausted" }).detail, /reason is unknown/);
+});
+
+test("the clock follows the server and never goes below zero", () => {
+  const deadline = "2026-01-01T10:02:00Z";
+  assert.deepEqual(timeLeft(deadline, Date.parse("2026-01-01T10:00:55Z")), { seconds: 65, text: "1:05" });
+  assert.equal(timeLeft(deadline, Date.parse("2026-01-01T11:00:00Z")).text, "0:00");
+});
+
+test("a review shows questions and offered help in order, for one person", () => {
+  const asked = (id, targetId, at, patch) => ({ ...base, id, targetId, askedAt: at, question: "Q" + id, ...patch });
+  const list = timeline("r", [
+    asked(1, "r", "2026-01-01T10:00:00Z", { state: "no_response" }),
+    asked(2, "x", "2026-01-01T10:01:00Z", { state: "no_response" }),
+    asked(3, "r", "2026-01-01T10:09:00Z", { state: "no_response", note: "I answered in chat" }),
+  ], [
+    { id: 5, userId: "r", kind: "reminder", at: "2026-01-01T10:03:00Z" },
+    { id: 6, userId: "r", kind: "context", at: "2026-01-01T10:04:00Z" },
+  ]);
+  assert.deepEqual(list.map((e) => e.title), ["Q1", "Private reminder shown", "Q3"]);
+  assert.match(list[2].detail, /I answered in chat/);
+});
+
+test("decisions are grouped by topic, however it is written", () => {
+  const [group] = byTopic([{ id: 1, topic: "Database", choice: "MongoDB" }, { id: 2, topic: "database ", choice: "PostgreSQL" }]);
+  assert.deepEqual([group.current.choice, group.earlier.map((d) => d.choice)], ["PostgreSQL", ["MongoDB"]]);
 });

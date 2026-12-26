@@ -1,13 +1,18 @@
 import { useState } from "react";
-import { describe, kinds, stages } from "../../lib/participation";
+import { delegateLabel, describe, kinds, stages } from "../../lib/participation";
 import { time } from "../../utils";
+import Countdown from "./Countdown";
 import "./participation.css";
 
 const verbs = {
   asked: "Asked",
   ack: "Reached the device",
   shown: "Shown on screen",
-  dropped: "Connection dropped",
+  dropped: "Connection dropped, reply time paused",
+  resumed: "Back on screen, reply time restarted",
+  spoke: "Spoke while it was open",
+  extended: "More time added",
+  dismissed: "Concern dismissed by the host",
   audio: "Audio checked",
   replied: "Replied",
   settled: "Reply window closed",
@@ -32,7 +37,7 @@ function Trail({ request }) {
 }
 
 // One entry, shown word for word the same to the host and the person asked.
-export default function RecordEntry({ request: r, mine, correct, children }) {
+export default function RecordEntry({ request: r, mine, correct, offset = 0, children }) {
   const [text, write] = useState(null);
   const { tone, title, detail } = describe(r);
   async function save(e) {
@@ -56,6 +61,10 @@ export default function RecordEntry({ request: r, mine, correct, children }) {
         {detail && <span>{detail}</span>}
         {r.response?.text && <q className="copy">{r.response.text}</q>}
         {r.response?.byHost && <small>Label set by the host</small>}
+        {r.response?.helper && <small>{delegateLabel(r.response.helper)}, as they declared</small>}
+        {r.state === "open" && r.deadline && <Countdown request={r} offset={offset} />}
+        {r.source === "auto" && <small>Sent automatically, as the host set up</small>}
+        {r.counted === false && <small>Dismissed by the host. Not counted.</small>}
       </div>
       {r.note && (
         <div className="correction copy">

@@ -3,6 +3,7 @@ import { Clock, Mic, RotateCcw, TriangleAlert, DoorOpen, X } from "lucide-react"
 import { Icon } from "../UI";
 import { byTopic, describe } from "../../lib/participation";
 import { time } from "../../utils";
+import Countdown from "./Countdown";
 import "./participation.css";
 
 // "Shown" means the card was really visible: tab in front, nothing covering it.
@@ -21,11 +22,11 @@ function useShown(ref, id, shown) {
   }, [ref, id, shown]);
 }
 
-const minutes = (seconds) => (seconds === 60 ? "1 minute" : seconds / 60 + " minutes");
-
 function DeviceCheck({ request: r, act, done }) {
   const [state, set] = useState("");
+  const say = async (action) => (await act("device", { id: r.id, action })) && done();
   async function confirm(enroll) {
+    if (!window.PublicKeyCredential) return set("unavailable");
     set("busy");
     try {
       const begin = await act("device", { id: r.id, action: "begin", enroll, origin: location.origin });
@@ -42,15 +43,17 @@ function DeviceCheck({ request: r, act, done }) {
     <>
       <p>
         Unlock with your fingerprint, face or PIN, here or on your phone. It shows that someone used this device now, not
-        who. Your biometrics stay on the device.
+        who. Your biometrics stay on the device. This is optional, and saying no is not held against you.
       </p>
       {state === "failed" && <p role="alert">That did not go through. Try again, or set up a new passkey.</p>}
+      {state === "unavailable" && <p role="alert">This browser cannot do the check.</p>}
       <div className="row flow">
         <button className="blue" disabled={state === "busy"} onClick={() => confirm(false)}>
           {state === "busy" ? "Waiting for your device…" : "Confirm on this device"}
         </button>
         {state === "failed" && <button onClick={() => confirm(true)}>Use a new passkey</button>}
-        <button disabled={state === "busy"} onClick={async () => (await act("device", { id: r.id, action: "decline" })) && done()}>
+        {["failed", "unavailable"].includes(state) && <button onClick={() => say("unavailable")}>It does not work here</button>}
+        <button disabled={state === "busy"} onClick={() => say("decline")}>
           No thanks
         </button>
       </div>
@@ -58,9 +61,9 @@ function DeviceCheck({ request: r, act, done }) {
   );
 }
 
-function heading(r, host) {
+function heading(r, host, recap) {
   if (r.kind === "device") return `${host} asks for a quick device check`;
-  if (r.state === "no_response") return r.step > 1 ? "A quick recap, if it helps" : `${host} is still hoping for a reply`;
+  if (r.state === "no_response") return recap ? "A quick recap, if it helps" : `${host} is still hoping for a reply`;
   if (r.state !== "open") return `You may have missed this from ${host}`;
   return { answer: `${host} has a question for you`, update: `${host} would like an update`, task: `${host} asked you to take this on` }[r.kind];
 }
@@ -83,18 +86,27 @@ export default function RequestCard({ participation: p, hostName, rtc }) {
     wait(false);
   }
   const aloud = p.aloud === r.id;
+  const guess = again ? null : p.confirm;
+  async function extend() {
+    wait(true);
+    await p.act("extend", { id: r.id, seconds: r.seconds });
+    wait(false);
+  }
   const recap = r.state === "no_response" && r.step > 1 ? byTopic(p.decisions).slice(-3) : [];
+  const summary = r.state === "no_response" && r.step > 1 ? p.summaries.at(-1)?.text : null;
   return (
     <section ref={ref} className="requestCard" aria-label="Question for you" data-kind={waiting ? "open" : "sent"}>
       <div className="row spread">
-        <span role="status">{waiting ? heading(r, hostName) : `${hostName} sees`}</span>
+        <span role="status">{waiting ? heading(r, hostName, recap.length > 0 || summary) : `${hostName} sees`}</span>
         <Icon label="Hide question" onClick={() => p.hide(r.id)}>
           <X size={18} />
         </Icon>
       </div>
       {waiting || again ? (
         <>
-          {recap.length > 0 && (
+          {summary ? (
+            <p className="recap catchupText copy">{summary}</p>
+          ) : recap.length > 0 && (
             <ul className="recap">
               {recap.map(({ current: d }) => (
                 <li key={d.id}>
@@ -104,7 +116,19 @@ export default function RequestCard({ participation: p, hostName, rtc }) {
             </ul>
           )}
           {r.kind !== "device" && <h2 className="copy">{r.question || "They just asked you out loud."}</h2>}
-          {r.kind === "device" ? (
+          {r.state === "open" && r.deadline && r.kind !== "device" && <Countdown request={r} offset={p.offset} />}
+          {guess ? (
+            <div className="guess">
+              <strong>Was that your answer?</strong>
+              {guess === "chat" ? <q className="copy">{p.match.text}</q> : <span>You were speaking just now.</span>}
+              <div className="row flow">
+                <button onClick={p.clearConfirm}>No, not yet</button>
+                <button className="blue" disabled={busy} onClick={() => send(guess)}>
+                  Yes, that was it
+                </button>
+              </div>
+            </div>
+          ) : r.kind === "device" ? (
             <DeviceCheck request={r} act={p.act} done={() => p.hide(r.id)} />
           ) : (
             <>
@@ -128,7 +152,7 @@ export default function RequestCard({ participation: p, hostName, rtc }) {
                   <RotateCcw size={17} />
                   Please repeat
                 </button>
-                <button disabled={busy} onClick={() => send("more_time")}>
+                <button disabled={busy || r.extensions >= 3} onClick={extend}>
                   <Clock size={17} />
                   Need more time
                 </button>
@@ -142,8 +166,11 @@ export default function RequestCard({ participation: p, hostName, rtc }) {
                 </button>
               </div>
               <small>
-                {r.state === "open" && `Take up to ${minutes(r.seconds)}. `}Every option counts as a reply. Only {hostName} sees
-                it.
+                {aloud
+                  ? "When you finish speaking, you confirm that it was your answer. Your words are not recorded."
+                  : r.extensions > 0 && r.state === "open"
+                    ? `${hostName} sees the same new time.`
+                    : `Only ${hostName} sees what you choose here.`}
               </small>
             </>
           )}

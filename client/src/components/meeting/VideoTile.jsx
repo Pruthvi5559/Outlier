@@ -1,3 +1,4 @@
+import { delegateLabel } from "../../lib/participation";
 import { attachTrack } from "./attachTrack";
 import { memo, useRef, useEffect, useState } from "react";
 import { MicOff, Ellipsis, SignalLow, MonitorUp, Pin, PinOff, Maximize, Minimize, RotateCcw, Scan, Crop } from "lucide-react";
@@ -48,7 +49,7 @@ function useZoom(resetId, track) {
 }
 
 function VideoTile({
-  track, name, image, delegate, local, mirror, screen, camera, hand, host, speaking, quality,
+  track, name, image, delegate, away, local, mirror, screen, camera, hand, host, speaking, quality,
   muted, pin, tileKey, pinned, measure, fill, setFill, left, top, width, height, zIndex, children, resetId,
 }) {
   const ref = useRef(null), box = useRef(null);
@@ -106,7 +107,7 @@ function VideoTile({
         <span className="sr-only">{activity}</span>
         {screen ? <MonitorUp/> : muted ? <MicOff className="muted"/> :
           speaking && <span className="voice" aria-hidden="true"><i/><i/><i/></span>}
-        <span className="cut">{name}{local ? " (you)" : ""}{screen ? " · Screen" : host ? " · Host" : delegate ? " · AI assistant" : ""}</span>
+        <span className="cut">{name}{local ? " (you)" : ""}{screen ? " · Screen" : host ? " · Host" : delegate ? " · " + delegateLabel(delegate) : ""}{!screen && away ? " · On a break" : ""}</span>
         {["poor","lost"].includes(quality) && <SignalLow aria-label="Weak connection"/>}
       </div>
       {!screen && <HandBadge order={hand}/>}

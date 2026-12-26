@@ -1,5 +1,6 @@
 import { useState } from "react";
 import RecordEntry from "./RecordEntry";
+import Limits from "./Limits";
 import { describe } from "../../lib/participation";
 
 const labels = {
@@ -9,9 +10,12 @@ const labels = {
   clarification: "Asked for clarification",
 };
 
-function AskForm({ draft, people, ask, close }) {
+function AskForm({ draft, people, participation: p, close }) {
   const [form, set] = useState({ kind: "answer", question: "", spoken: false, seconds: 120, ...draft });
   const [busy, wait] = useState(false);
+  const [paused, pause] = useState(null);
+  // One key for this form, so pressing Send twice can never ask twice.
+  const [op] = useState(() => crypto.randomUUID());
   const change = (patch) => set((old) => ({ ...old, ...patch }));
   const present = people.some((p) => p.userId === form.targetId);
   const several = draft.targets?.length > 1;
@@ -21,8 +25,13 @@ function AskForm({ draft, people, ask, close }) {
       onSubmit={async (e) => {
         e.preventDefault();
         wait(true);
-        if (await ask(form)) close();
-        else wait(false);
+        const { targetId, kind, question, spoken, seconds, spokenAt, retryOf, suggestion } = form;
+        const sent = await p.ask({ op, targetId, kind, question, spoken, seconds, spokenAt, retryOf, suggestion, override: paused === targetId });
+        if (sent === true) close();
+        else {
+          if (sent === "away") pause(targetId);
+          wait(false);
+        }
       }}
     >
       <label>
@@ -54,7 +63,7 @@ function AskForm({ draft, people, ask, close }) {
       </label>
       {form.kind === "task" && <small>They say it back in their own words, and you confirm it.</small>}
       <label className="check">
-        <input type="checkbox" checked={form.spoken} onChange={(e) => change({ spoken: e.target.checked })} />
+        <input type="checkbox" checked={form.spoken} onChange={(e) => change({ spoken: e.target.checked, spokenAt: e.target.checked ? p.lastSpoken() : null })} />
         I already asked this out loud
       </label>
       <label>
@@ -65,12 +74,13 @@ function AskForm({ draft, people, ask, close }) {
           <option value={300}>5 minutes</option>
         </select>
       </label>
+      {paused === form.targetId && <p role="status">They are on a break. You can wait until they are back.</p>}
       <div className="row">
         <button type="button" onClick={close}>
           Cancel
         </button>
         <button className="blue" disabled={busy || !present}>
-          Send
+          {paused === form.targetId ? "Send anyway" : "Send"}
         </button>
       </div>
     </form>
@@ -81,7 +91,7 @@ function Actions({ request: r, act, again }) {
   const [busy, wait] = useState(false);
   async function run(data) {
     wait(true);
-    await act("review", { id: r.id, ...data });
+    await act("review", { id: r.id, version: r.version, ...data });
     wait(false);
   }
   if (r.state === "open")
@@ -128,25 +138,23 @@ function tally(requests) {
   return [...counts].map(([title, n]) => `${n} ${title[0].toLowerCase()}${title.slice(1)}`).join(" · ");
 }
 
-export default function HostLedger({ participation: p, people, draft, setDraft, children }) {
+export default function HostLedger({ participation: p, people, draft, setDraft, review }) {
   const [person, filter] = useState("");
   const asked = [...new Map(p.requests.map((r) => [r.targetId, r.targetName]))];
   const list = p.requests.filter((r) => !person || r.targetId === person);
-  const concerns = asked
-    .map(([targetId, name]) => {
-      const own = p.requests.filter((r) => r.targetId === targetId);
-      return {
-        targetId, name,
-        missed: own.filter((r) => r.state === "no_response" && !r.note && r.kind !== "device").length,
-        checked: own.some((r) => r.kind === "device"),
-        open: own.some((r) => r.state === "open"),
-      };
-    })
-    .filter((c) => c.missed >= 3 && people.some((q) => q.userId === c.targetId));
+  const concerns = p.states
+    .filter((s) => ["unresponsive", "review"].includes(s.status) && people.some((q) => q.userId === s.userId))
+    .map((s) => ({
+      targetId: s.userId,
+      name: people.find((q) => q.userId === s.userId).userName,
+      missed: s.missed,
+      check: s.status === "unresponsive" && p.policy?.device,
+      open: p.requests.some((r) => r.targetId === s.userId && r.state === "open"),
+    }));
   return (
     <>
       {draft ? (
-        <AskForm key={draft.key} draft={draft} people={people} ask={p.ask} close={() => setDraft(null)} />
+        <AskForm key={draft.key} draft={draft} people={people} participation={p} close={() => setDraft(null)} />
       ) : (
         <button className="blue wideAction" disabled={!people.length} onClick={() => setDraft({ key: "new" })}>
           Ask someone
@@ -158,10 +166,10 @@ export default function HostLedger({ participation: p, people, draft, setDraft, 
           <strong>
             {c.missed} delivered questions to {c.name} have no recorded reply.
           </strong>
-          <span>The reason is unknown. Look at the record together before deciding anything.</span>
+          <span>The reason is unknown. Reminders have already been shown to them.</span>
           <div className="row flow">
-            <button onClick={() => filter(c.targetId)}>See the record</button>
-            {!c.checked && (
+            <button onClick={() => review(c.targetId)}>See what happened</button>
+            {c.check && (
               <button disabled={c.open} onClick={() => p.ask({ targetId: c.targetId, kind: "device", seconds: 300 })}>
                 Offer a device check
               </button>
@@ -169,7 +177,6 @@ export default function HostLedger({ participation: p, people, draft, setDraft, 
           </div>
         </section>
       ))}
-      {children}
       {!!p.requests.length && (
         <>
           <div className="tally">
@@ -186,13 +193,14 @@ export default function HostLedger({ participation: p, people, draft, setDraft, 
             )}
           </div>
           {list.toReversed().map((r) => (
-            <RecordEntry key={r.id} request={r}>
+            <RecordEntry key={r.id} request={r} offset={p.offset}>
               <Actions request={r} act={p.act}
-                again={(q) => setDraft({ key: q.id, targetId: q.targetId, kind: q.kind, question: q.question, spoken: false })} />
+                again={(q) => setDraft({ key: q.id, targetId: q.targetId, kind: q.kind, question: q.question, spoken: false, retryOf: q.id })} />
             </RecordEntry>
           ))}
         </>
       )}
+      <Limits />
     </>
   );
 }

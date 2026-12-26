@@ -32,7 +32,7 @@ export default function DecisionLog({ decisions, host = false, act }) {
         <section key={current.id} className="decision">
           <div className="row spread">
             <span className="copy">{current.topic}</span>
-            <time>{time(current.at)}</time>
+            <time title={current.author ? "Confirmed by " + current.author : undefined}>{time(current.at)}</time>
           </div>
           <div className="row spread">
             <strong className="copy">{current.choice}</strong>

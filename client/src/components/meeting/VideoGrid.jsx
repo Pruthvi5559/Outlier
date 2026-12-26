@@ -116,7 +116,7 @@ export default function VideoGrid({ rtc, user, host, options, mirror, pinned, pi
       <VideoTile key={p.key} {...style} mirror={mirror} pinned={p.key === pinned}
         pin={pinTile} tileKey={p.key}
         name={p.userName} local={p.local} image={p.image} screen={p.screen}
-        camera={p.screen || p.videoEnabled} track={track} host={p.isHost} delegate={p.delegate}
+        camera={p.screen || p.videoEnabled} track={track} host={p.isHost} delegate={p.delegate} away={p.away}
         muted={!p.audioEnabled} speaking={p.speaking} quality={p.quality}
         hand={1+rtc.raisedHands.findIndex(h => h.socketId === (p.local ? rtc.localSocketId : p.socketId))}
         measure={measure} fill={framing[p.key] ?? (options.fill && crops(ratio(p),style.width/style.height))}

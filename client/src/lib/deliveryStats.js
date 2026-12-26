@@ -19,8 +19,15 @@ export function audioQuality(from, to) {
   return Math.round(Math.min(1, Math.max(0, 1 - lost / total)) * 1000) / 1000;
 }
 
+// The samples just before and just after a moment in time. Null when they do
+// not reach that far, so an interval that was not measured stays unknown.
+export function samplesAround(samples, from, to) {
+  if (!Number.isFinite(from) || !Number.isFinite(to)) return [];
+  return [samples.findLast((s) => s.at <= from), samples.find((s) => s.at >= to)];
+}
+
 // A spoken question is heard before the host sends it, so keep recent samples.
-export function audioMonitor(getTrack, { every = 2000, keep = 10 } = {}) {
+export function audioMonitor(getTrack, { every = 2000, keep = 100 } = {}) {
   let samples = [], current;
   async function sample() {
     const track = getTrack();
@@ -28,16 +35,15 @@ export function audioMonitor(getTrack, { every = 2000, keep = 10 } = {}) {
       samples = [];
       current = track;
     }
-    if (!track?.getRTCStatsReport) return null;
+    if (!track?.getRTCStatsReport) return;
     const next = readSample(await track.getRTCStatsReport().catch(() => null));
-    if (next && track === current) samples = [...samples, next].slice(-keep);
-    return next;
+    if (next && track === current) samples = [...samples, { ...next, at: Date.now() }].slice(-keep);
   }
   const timer = setInterval(sample, every);
   return {
-    async quality() {
-      const next = await sample();
-      return audioQuality(samples[0], next);
+    async quality(from, to) {
+      await sample();
+      return audioQuality(...samplesAround(samples, from, to));
     },
     stop: () => clearInterval(timer),
   };

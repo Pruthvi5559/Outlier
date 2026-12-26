@@ -26,6 +26,7 @@ import {AccessDialog,RequestAlert} from "../components/meeting/Admission";
 import {useParticipation} from "../hooks/useParticipation";
 import QuestionsPanel from "../components/meeting/QuestionsPanel";
 import ParticipationNotices from "../components/meeting/ParticipationNotices";
+import HostReviewDialog from "../components/meeting/HostReviewDialog";
 function Timer({ start }) {
   const now = useClock(1000);
   return (
@@ -139,7 +140,8 @@ function Call({ meeting, initial, prefs, change, user, finish }) {
     [pinned, pin] = useState(null),
     [people, setPeople] = useState(false),
     [asking, setAsking] = useState(false),
-    [draft, setDraft] = useState(null);
+    [draft, setDraft] = useState(null),
+    [reviewing, setReviewing] = useState(null);
   const timer = useRef(null),
     root = useRef(null);
   useEffect(() => () => clearTimeout(timer.current), []);
@@ -168,11 +170,6 @@ function Call({ meeting, initial, prefs, change, user, finish }) {
   function ask(question) {
     setDraft({ key: crypto.randomUUID(), ...question });
     toggleQuestions(true);
-  }
-  async function sendMessage(text, draftId) {
-    const saved = await chat.sendMessage(text, draftId);
-    if (saved) participation.sent(text);
-    return saved;
   }
   const link = location.origin + "/meeting/" + id;
   const options = { ...defaults, ...prefs };
@@ -275,7 +272,7 @@ function Call({ meeting, initial, prefs, change, user, finish }) {
       {r.blocked && <button className="resume" onClick={r.resume}>Enable audio playback</button>}
       <div className="stage">
         {prefs.reactions!==false&&<ReactionLayer/>}
- <VideoGrid rtc={r} user={{ ...user, delegate: participation.flags.delegate }} {...{ host, options, pinned, pin, resetId, change }} panel={panelOpen} mirror={prefs.mirror !== false} />
+ <VideoGrid rtc={r} user={{ ...user, delegate: participation.flags.delegate, away: participation.flags.away }} {...{ host, options, pinned, pin, resetId, change }} panel={panelOpen} mirror={prefs.mirror !== false} />
         {r.screenShareEnabled && (
           <div className="sharing" role="status">
             <MonitorUp size={17} />
@@ -301,19 +298,19 @@ function Call({ meeting, initial, prefs, change, user, finish }) {
           {...chat}
           isOpen={chat.isChatOpen}
           onClose={toggleChat}
-          onSendMessage={sendMessage}
+          onSendMessage={chat.sendMessage}
           onToggleMessageReaction={chat.toggleMessageReaction}
           currentUser={user}
           peers={r.remoteUsers}
         />
-        {people && <ParticipantList gate={gate} access={()=>setMenu("Meeting access")} rtc={r} user={user} host={host} onClose={togglePeople} ask={(targetId) => ask({ targetId })} />}
+        {people && <ParticipantList gate={gate} access={()=>setMenu("Meeting access")} rtc={r} user={user} flags={participation.flags} host={host} onClose={togglePeople} ask={(targetId) => ask({ targetId })} />}
         {asking && (
-          <QuestionsPanel participation={participation} hostName={meeting.host.name} people={guests}
-            {...{ host, draft, setDraft }} onClose={() => toggleQuestions(false)} />
+          <QuestionsPanel participation={participation} hostName={meeting.host.name} people={guests} rtc={r}
+            {...{ host, draft, setDraft }} review={setReviewing} onClose={() => toggleQuestions(false)} />
         )}
-        {!menu && (
+        {!menu && !reviewing && (
           <ParticipationNotices participation={participation} hostName={meeting.host.name} rtc={r} people={guests}
-            host={host} edit={ask} openChat={() => !chat.isChatOpen && toggleChat()} />
+            host={host} edit={ask} review={setReviewing} />
         )}
       </div>
       {host&&!panelOpen&&!menu&&<RequestAlert gate={gate} review={togglePeople}/>}
@@ -344,6 +341,9 @@ function Call({ meeting, initial, prefs, change, user, finish }) {
         questions={{ open: asking, toggle: () => toggleQuestions(), waiting: participation.latest?.state === "open" }}
         {...{ people, togglePeople, menu, setMenu, prefs, change, leave, invite, tucked }}
       />
+      {reviewing && (
+        <HostReviewDialog key={reviewing} userId={reviewing} participation={participation} rtc={r} close={() => setReviewing(null)} />
+      )}
       {menu === "Meeting layout" && (
         <LayoutMenu options={options} update={update} close={() => setMenu("")}
           reset={() => { update(defaults); setResetId(i => i + 1); }} />

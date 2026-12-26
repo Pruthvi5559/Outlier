@@ -2,7 +2,7 @@ import {randomUUID} from "node:crypto";
 import {sql} from "../config/db.js";
 import {releaseSeat} from "./roomPresence.js";
 import {evict} from "./mediaAdmin.js";
-import {forgetOld} from "./participation.js";
+import {forgetOld} from "./privacy/retention.js";
 
 // A short-lived inbox per server keeps Socket.IO fan-out independent of
 // sticky sessions. One copy per remote owner, never one copy per recipient.
@@ -22,10 +22,10 @@ export function roomCluster(io, rooms) {
             }
             return;
         }
-        if (event === "participation") {
-            // Only the host and the person asked receive a participation record.
+        if (event === "private") {
+            // Requests, corrections and reminders reach only the people named here.
             for (const peer of rooms.get(room)?.values() || []) {
-                if (data.to.includes(peer.userId)) io.to(peer.socketId).emit("participation-update",data.request);
+                if (data.to.includes(peer.userId)) io.to(peer.socketId).emit(data.event,data.data);
             }
             return;
         }
